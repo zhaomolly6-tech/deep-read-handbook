@@ -21,11 +21,11 @@
 
 茅盾 1936 年主编的《中国的一日》，634 篇、约 71.7 万字，切成 **28 天**、每天 07:00 推送：
 
-- 线上可读：<https://4mr3s0mgds836.doubao.link/app/app_17m0k05u2xu>
-- 仓库内单日预览：[`examples/chinese-day/preview-day1.html`](examples/chinese-day/preview-day1.html)（直接下载用浏览器打开即可）
-- 该样例的配置：[`examples/chinese-day/book.json`](examples/chinese-day/book.json)
+- **线上可读**：<https://4mr3s0mgds836.doubao.link/app/app_17m0k05u2xu>（第 1–7 天已上线）
+- **该样例的配置**：[`examples/chinese-day/book.json`](examples/chinese-day/book.json)（第 1 天完整字段，可直接当新书模板）
+- **原书切分稿格式**：[`examples/chinese-day/source/README.md`](examples/chinese-day/source/README.md)
 
-样例经过 6 轮独立盲审（另一只 Agent 只拿成品和评分细则，不看生成过程），最终 94 分、0 条红线。评分细则、评审报告与迭代账本在 [`docs/`](docs/)。
+样例经过 6 轮独立盲审（另一只 Agent 只拿成品和评分细则，不看生成过程），最终 94 分、0 条红线。评分细则与迭代账本在 [`docs/`](docs/)。
 
 ## 一页长什么样
 
@@ -95,8 +95,8 @@ deep-read-handbook/
 ├── assets/
 │   ├── handbook.css          # 三档风格只动 CSS 变量
 │   └── handbook.js           # 反馈、划线、笔记、复制
-├── examples/chinese-day/     # 《中国的一日》28 天样例
-└── docs/                     # 评分细则、评审报告、迭代账本
+├── examples/chinese-day/     # 《中国的一日》28 天样例（配置 + 切分稿格式）
+└── docs/                     # 评分细则、迭代账本
 ```
 
 ## 质量是怎么保证的
@@ -118,7 +118,7 @@ deep-read-handbook/
 - 页面出了问题（字号、图片、复制、移动端） → [缺陷报告](../../issues/new?template=bug.yml)
 - 对写作规则有异议（比如「骨架必须能指到当天原文」这条是不是太严） → [规则讨论](../../issues/new?template=rule.yml)
 
-提 issue 前请先看 [`CONTRIBUTING.md`](CONTRIBUTING.md)。想改代码直接提 PR，`check_handbook.py` 会跑在 CI 上。
+提 issue 前请先看 [`CONTRIBUTING.md`](CONTRIBUTING.md)。想改代码直接提 PR，CI 会跑语法检查和一个最小样本的自检 + 构建。
 
 ## 已知缺口
 
