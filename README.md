@@ -114,9 +114,9 @@ deep-read-handbook/
 
 这个技能的边界很清楚：**它擅长的是一本书切成 20–30 顿的样子，不擅长替代你读书。** 所以最有价值的反馈来自真实读完全程的人。
 
-- 想让它读某本新书 → [新书请求](../../issues/new?template=new-book.yml)
-- 页面出了问题（字号、图片、复制、移动端） → [缺陷报告](../../issues/new?template=bug.yml)
-- 对写作规则有异议（比如「骨架必须能指到当天原文」这条是不是太严） → [规则讨论](../../issues/new?template=rule.yml)
+- 想让它读某本新书 → [新书请求](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=new-book.yml)
+- 页面出了问题（字号、图片、复制、移动端） → [缺陷报告](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=bug.yml)
+- 对写作规则有异议（比如「骨架必须能指到当天原文」是不是太严） → [规则讨论](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=rule.yml)
 
 提 issue 前请先看 [`CONTRIBUTING.md`](CONTRIBUTING.md)。想改代码直接提 PR，CI 会跑语法检查和一个最小样本的自检 + 构建。
 
