@@ -1,0 +1,163 @@
+/* 阅读手册前端：视图切换、进度、反馈与划线、一键复制 */
+(function(){
+  var BOOK_KEY = document.body.dataset.key || 'drhb';
+  var NOTES_KEY = BOOK_KEY + '-notes';
+  var DONE_KEY = BOOK_KEY + '-done';
+  var SENT_KEY = BOOK_KEY + '-sent';
+
+  function load(k, d){ try{ var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
+  function save(k, v){ localStorage.setItem(k, JSON.stringify(v)); }
+
+  /* ---------- 视图切换 ---------- */
+  var views = document.querySelectorAll('.view');
+  function route(){
+    var h = (location.hash || '#day-1').replace('#','');
+    var id = 'day-' + parseInt(h.replace('day-',''),10) || 1;
+    if(h === 'schedule' || h === 'notes') id = h;
+    if(!document.getElementById(id)) id = 'day-1';
+    views.forEach(function(v){ v.classList.toggle('active', v.id === id); });
+    window.scrollTo(0,0);
+    renderDone();
+  }
+  window.addEventListener('hashchange', route);
+
+  /* ---------- 进度 ---------- */
+  function renderDone(){
+    var done = load(DONE_KEY, {});
+    var n = 0;
+    document.querySelectorAll('.dayview').forEach(function(v){
+      var d = +v.dataset.day;
+      var isDone = !!done[d];
+      if(isDone) n++;
+      var b = v.querySelector('.done');
+      if(b){ b.classList.toggle('on', isDone); b.textContent = isDone ? '✓ 今天已读完' : '标记今天已读完'; }
+      var bar = v.querySelector('.bar i');
+      if(bar){ bar.style.width = (d / (window.TOTAL_DAYS || 28) * 100) + '%'; }
+    });
+    document.querySelectorAll('.days li[data-day]').forEach(function(li){
+      li.classList.toggle('is-done', !!done[+li.dataset.day]);
+    });
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target.closest('.done');
+    if(!b) return;
+    var v = b.closest('.dayview');
+    var d = +v.dataset.day;
+    var done = load(DONE_KEY, {});
+    done[d] = done[d] ? 0 : 1;
+    save(DONE_KEY, done);
+    renderDone();
+  });
+
+  /* ---------- 笔记 ---------- */
+  function notes(){ return load(NOTES_KEY, []); }
+  function addNote(n){
+    var a = notes(); n.id = Date.now() + '' + Math.floor(Math.random()*1000); n.ts = n.ts || Date.now();
+    a.push(n); save(NOTES_KEY, a); renderNotes(); renderCounts();
+  }
+  function renderCounts(){
+    var a = notes();
+    document.querySelectorAll('.fb-btn[data-m]').forEach(function(b){
+      var c = a.filter(function(n){ return n.m === b.dataset.m; }).length;
+      var el = b.parentNode.querySelector('.fb-count');
+      if(el) el.textContent = c ? c + ' 条' : '';
+    });
+  }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function renderNotes(){
+    var host = document.getElementById('notes-list');
+    if(!host) return;
+    var a = notes().slice().sort(function(x,y){ return x.ts - y.ts; });
+    if(!a.length){ host.innerHTML = '<p class="notes-empty">还没有笔记。读的时候，点任意模块右下角的「说一句」，或选中一段原文点「记一句」。</p>'; return; }
+    host.innerHTML = a.map(function(n){
+      return '<div class="entry" data-id="'+n.id+'"><div class="eh"><b>第'+n.d+'天 · '+esc(n.mn)+'</b>'+(n.tag?'<span>'+esc(n.tag)+'</span>':'')+'<span>'+new Date(n.ts).toLocaleDateString('zh-CN')+'</span><button class="del" data-id="'+n.id+'">删除</button></div>'+(n.quote?'<blockquote>'+esc(n.quote)+'</blockquote>':'')+(n.text?'<p>'+esc(n.text)+'</p>':'')+'</div>';
+    }).join('');
+  }
+  document.addEventListener('click', function(e){
+    var del = e.target.closest('.del');
+    if(del){ save(NOTES_KEY, notes().filter(function(n){ return n.id !== del.dataset.id; })); renderNotes(); renderCounts(); }
+  });
+
+  /* 反馈表单 */
+  document.addEventListener('click', function(e){
+    var b = e.target.closest('.fb-btn[data-m]');
+    if(!b) return;
+    var f = b.closest('.mod').querySelector('.fb-form');
+    var open = f.classList.toggle('open');
+    b.classList.toggle('on', open);
+    if(open){ f.querySelector('textarea').focus(); }
+  });
+  document.addEventListener('click', function(e){
+    var c = e.target.closest('.chip');
+    if(!c) return;
+    c.parentNode.querySelectorAll('.chip').forEach(function(x){ x.classList.toggle('on', x === c); });
+  });
+  document.addEventListener('click', function(e){
+    var s = e.target.closest('.fb-save');
+    if(!s) return;
+    var f = s.closest('.fb-form');
+    var m = f.dataset.m, ta = f.querySelector('textarea');
+    var chip = f.querySelector('.chip.on');
+    var text = ta.value.trim();
+    if(!text){ ta.focus(); return; }
+    addNote({ d:+f.dataset.d, m:m, mn:f.dataset.mn, tag:chip ? chip.textContent : '', text:text });
+    ta.value = ''; f.classList.remove('open');
+    var btn = f.closest('.mod').querySelector('.fb-btn'); if(btn) btn.classList.remove('on');
+  });
+
+  /* 划线 */
+  var pop = document.getElementById('selpop');
+  var pendingQuote = null;
+  function hidePop(){ if(pop) pop.style.display = 'none'; pendingQuote = null; }
+  document.addEventListener('selectionchange', function(){
+    var sel = window.getSelection();
+    if(!sel || sel.isCollapsed || !sel.rangeCount){ hidePop(); return; }
+    var node = sel.anchorNode; var orig = node && (node.nodeType === 3 ? node.parentNode : node).closest('.orig');
+    if(!orig){ hidePop(); return; }
+    var text = sel.toString().trim();
+    if(text.length < 4){ hidePop(); return; }
+    var v = orig.closest('.dayview'); if(!v){ hidePop(); return; }
+    var r = sel.getRangeAt(0).getBoundingClientRect();
+    pendingQuote = { d:+v.dataset.day, m:'d'+v.dataset.day+'-quote', mn:'划线', tag:'记一句', quote:text };
+    pop.textContent = '记一句';
+    pop.style.display = 'block';
+    pop.style.left = Math.min(window.innerWidth - 100, Math.max(8, r.left + r.width/2 - 40)) + 'px';
+    pop.style.top = Math.max(8, r.top - 44) + 'px';
+    pop.style.position = 'fixed';
+  });
+  document.addEventListener('click', function(e){
+    if(e.target !== pop) return;
+    if(pendingQuote){ addNote(pendingQuote); }
+    hidePop(); window.getSelection().removeAllRanges();
+  });
+
+  /* 复制 */
+  function buildReply(onlyNew){
+    var a = notes().slice().sort(function(x,y){ return x.ts - y.ts; });
+    var sent = +(localStorage.getItem(SENT_KEY) || 0);
+    if(onlyNew) a = a.filter(function(n){ return n.ts > sent; });
+    if(!a.length) return '';
+    var fb = a.filter(function(n){ return n.mn !== '划线'; }), q = a.filter(function(n){ return n.mn === '划线'; });
+    var s = '# Re: ' + (document.body.dataset.title || '阅读手册') + '\n';
+    if(fb.length){ s += '## 反馈\n'; fb.forEach(function(n){ s += '- [第'+n.d+'天 · '+n.mn+(n.tag?'｜'+n.tag:'')+'] '+(n.quote?'"'+n.quote+'" —— ':'')+n.text+'\n'; }); }
+    if(q.length){ s += '## 划线\n'; q.forEach(function(n){ s += '- "'+n.quote+'" —— 第'+n.d+'天\n'; }); }
+    var done = load(DONE_KEY, {}), ds = [];
+    Object.keys(done).forEach(function(k){ if(done[k]) ds.push(+k); });
+    if(ds.length) s += '## 进度\n已读完：第' + ds.sort(function(a,b){return a-b;}).join('、') + '天\n';
+    return s;
+  }
+  document.addEventListener('click', function(e){
+    var b = e.target.closest('[data-copy]');
+    if(!b) return;
+    var onlyNew = b.dataset.copy === 'new';
+    var txt = buildReply(onlyNew);
+    if(!txt){ alert(onlyNew ? '没有新的笔记。' : '还没有笔记。'); return; }
+    var done = function(){ var old = b.textContent; b.textContent = '已复制 ✓'; setTimeout(function(){ b.textContent = old; }, 1500); };
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(done, function(){ fallback(); }); } else fallback();
+    function fallback(){ var t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t); done(); }
+    localStorage.setItem(SENT_KEY, Date.now());
+  });
+
+  /* ---------- 启动 ---------- */
+  renderNotes(); renderCounts(); route();
+})();
