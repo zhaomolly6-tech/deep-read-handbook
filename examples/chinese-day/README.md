@@ -2,10 +2,11 @@
 
 茅盾 1936 年主编，634 篇、约 71.7 万字（含卷首与编者自编的报纸要闻），18 编。切成了 **28 天**，每天 07:00 推送。
 
-- `book.json`：这个样例的完整配置（7 天内容 + 28 天日程），可直接当新书的模板参考
-- `preview-day1.html`：第 1 天的单日预览，**下载后用浏览器直接打开**（不需要服务器）
-- 完整 28 天线上版：<https://4mr3s0mgds836.doubao.link/app/app_17m0k05u2xu>
-- `source/`：原书切分稿目录（**不随仓库分发**，版权与体积原因，见 `source/README.md`）
+- **线上完整版（第 1–7 天已可读）**：<https://4mr3s0mgds836.doubao.link/app/app_17m0k05u2xu>
+- `book.json`：第 1 天的**完整配置**（所有字段都用到了：日程、四层结构、折叠结构表、原文区间、想多读、想一下），可当新书的模板
+- `source/`：原书切分稿（**不随仓库分发**，版权与体积原因，见 [source/README.md](source/README.md)）
+
+> 为什么只放 1 天的配置：`book.json` 里不存正文，只存「篇文件 + 段落区间」，一天的配置已经把结构说完了；剩下 27 天是同一个形状换内容。要看全部成品就点上面的线上链接。
 
 ## 这一份好在哪里
 
@@ -22,10 +23,10 @@
 
 ```bash
 # 1. 把原书切分稿放到 examples/chinese-day/source/
-# 2. 自检
+# 2. 自检（字数、落点、引文、配图、序号）
 python3 scripts/check_handbook.py examples/chinese-day/book.json
-# 3. 构建（产物是单个 HTML）
+# 3. 构建（产物是单个 HTML，直接浏览器打开）
 python3 scripts/build_handbook.py examples/chinese-day/book.json -o 手册.html
 ```
 
-`book.json` 里每个原文块只存「篇文件 + 段落区间」，**不存正文文本**。所以换书时你不需要把正文拄进 JSON，只需把切分稿放好、标好区间，原文永远是逐字的。
+没有切分稿也能先看效果：把线上链接当成品参考，把 `book.json` 当写作模板。

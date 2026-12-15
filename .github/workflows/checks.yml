@@ -1,0 +1,24 @@
+name: checks
+
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 语法检查
+        run: |
+          python3 -m py_compile scripts/build_handbook.py scripts/check_handbook.py
+          node --check assets/handbook.js
+      - name: 用最小样本跑通自检与构建
+        run: |
+          mkdir -p /tmp/fx/source/ch
+          printf '%s\n' '---' 'id: 01-001' '篇名: 样本' '---' '' '# 样本' '' '> 第一编 ｜ 作者：佚名' '' '这是第一段样本正文，用来验证构建脚本能从切分稿正确取段。' '' '第二段样本正文。它要足够长，让每日字数检查能跑起来，同时验证段落区间是按自然段计数的。' '' '---' '' '← 上一篇：无 ｜ 下一篇：无 →' > /tmp/fx/source/ch/001-demo.md
+          printf '%s\n' '{"title":"《样本》阅读手册","key":"demo","source_root":"./source","daily_min":1,"daily_max":5000,"schedule":[{"day":1,"kind":"content","label":"样本","short":"样本"}],"days":{"1":{"day":1,"unit":"样本","title":"样本","sub":"样本","lead":"样本","skeleton":{"title":"样本","points":["a","b","c"]},"orig_title":"原文","originals":[{"title":"一、样本","meta":"佚名","guide":"读前一句","file":"ch/001-demo.md","ranges":[[1,2]]}]}}}' > /tmp/fx/book.json
+          python3 scripts/check_handbook.py /tmp/fx/book.json
+          python3 scripts/build_handbook.py /tmp/fx/book.json -o /tmp/fx/out.html
+          test -s /tmp/fx/out.html
