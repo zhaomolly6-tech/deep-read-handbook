@@ -1,0 +1,45 @@
+name: 新书请求
+description: 想让这个技能读某本书，或某本书切得不好
+title: "[book] "
+labels: ["new-book"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        开这个 issue 只需要两件事：书是什么，你希望怎么读。
+  - type: input
+    id: title
+    attributes:
+      label: 书名与版本
+      placeholder: 《XXX》，作者，出版年；有电子版/切分稿最好
+    validations:
+      required: true
+  - type: input
+    id: size
+    attributes:
+      label: 体量
+      placeholder: 约 N 万字 / N 篇；有综述、目录、索引吗
+  - type: dropdown
+    id: period
+    attributes:
+      label: 你希望的周期
+      options:
+        - 14 天（每天 10 分钟）
+        - 21 天
+        - 28 天
+        - 更长，我不赶时间
+        - 你根据书的体量定
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 为什么想读它，想得到什么
+      description: 这直接决定骨架怎么写、原文选哪几段。
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: 你觉得这本书难切在哪（可选）
+      placeholder: 例如：篇章太短太杂 / 术语太多 / 有大量图表 / 版权不明

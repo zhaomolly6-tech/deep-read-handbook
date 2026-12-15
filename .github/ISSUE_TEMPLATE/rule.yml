@@ -1,0 +1,36 @@
+name: 规则讨论
+description: 对写作规则、评分细则或页面结构有异议
+title: "[rule] "
+labels: ["rule"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        现有规则都来自真实的翻车案例（见 `docs/iteration-ledger.md`）。如果你认为某条规则过严、过松或漏了，欢迎带上反例。
+  - type: input
+    id: rule
+    attributes:
+      label: 哪一条
+      placeholder: 例如：SKILL.md 四条硬约束之「主体不能读反」
+    validations:
+      required: true
+  - type: textarea
+    id: case
+    attributes:
+      label: 反例
+      description: 最好给出一页真实内容，说明按现有规则它会怎么出错，或它其实没错却被拦下。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你建议怎么改
+  - type: dropdown
+    id: layer
+    attributes:
+      label: 这个问题应该在哪一层解决
+      options:
+        - 规则（SKILL.md，靠人执行）
+        - 机械检查（check_handbook.py，靠脚本拦）
+        - 页面结构（assets/）
+        - 评分细则（docs/rubric.md）

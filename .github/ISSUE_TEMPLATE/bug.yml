@@ -1,0 +1,43 @@
+name: 缺陷报告
+description: 页面、脚本或推送出了问题，且能复现
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请尽量把「哪一天、哪一条」说清楚。能附上 `check_handbook.py` 的输出最好。
+  - type: input
+    id: agent
+    attributes:
+      label: 你用的 Agent
+      placeholder: 例如 Claude Code / 豆包 / 其他（含版本）
+    validations:
+      required: true
+  - type: input
+    id: book
+    attributes:
+      label: 书与体量
+      placeholder: 《书名》，约 N 万字 / N 篇，切成了 N 天
+  - type: input
+    id: day
+    attributes:
+      label: 出问题的位置
+      placeholder: 第 3 天 · 原文第 2 篇 · 移动端 390px
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望看到什么
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际看到什么（可贴截图或报错）
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: check_handbook.py 输出（可选）
+      render: shell
