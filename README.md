@@ -1,128 +1,70 @@
-# 碎片化深读手册 · Deep Read Handbook
+# Skills
 
-> 把一本厚书拆成**每天 10 分钟的一页**：AI 先把这一天要读的部分讲清楚，你在页面上读原文、写一句话，第二天推送前它已经看过你的反馈。28 天读完一本书。
+> 我给 AI Agent 写的技能（Skill）。每个目录一个技能，装进 Agent 的技能目录就能用。
 
-![封面](https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/I8RZb45oooz0AgxpFLzc3Yn6nze)
+这里是我自己的技能仓库：遇到可复用的工作流就抽成技能放进来，而不是留在某一次对话里。所有技能都遵循同一个约定：**一个目录、一份 `SKILL.md`、按需读 `references/`**。
 
-一个给 AI Agent 用的技能（Skill）：给它一本书，它会先分析这本书的体量，跟你确认周期、每天读多少、页面风格、推送时间，然后一天一页地陪你读完，并且**每页都能写反馈、划线，一键复制回来**。
+## 目录
 
-## 它解决的不是「没时间读书」
-
-厚书读不下去，真正卡住人的通常是四件事：
-
-1. **开头就死**：前 50 页读了三周，后面永远没读。
-2. **读了就忘**：读完一章不知道这章到底要说什么。
-3. **没人接话**：读到一句想吐槽的话，只能憋着；憋着憋着就不读了。
-4. **碎片时间太碎**：通勤 10 分钟，翻开书不知道从哪接。
-
-这个技能的做法是：**每天只有一个明确的任务**——一页、四层、约 2000 字原文、10 分钟；读完写一句话，第二天 AI 会接着你的话往下讲。一本书被切成 20–30 个这样的小口，才不会半途死掉。
-
-## 线上样例：《中国的一日》
-
-茅盾 1936 年主编的《中国的一日》，634 篇、约 71.7 万字，切成 **28 天**、每天 07:00 推送：
-
-- **线上可读**：<https://4mr3s0mgds836.doubao.link/app/app_17m0k05u2xu>（第 1–7 天已上线）
-- **该样例的配置**：[`examples/chinese-day/book.json`](examples/chinese-day/book.json)（第 1 天完整字段，可直接当新书模板）
-- **原书切分稿格式**：[`examples/chinese-day/source/README.md`](examples/chinese-day/source/README.md)
-
-样例经过 6 轮独立盲审（另一只 Agent 只拿成品和评分细则，不看生成过程），最终 94 分、0 条红线。评分细则与迭代账本在 [`docs/`](docs/)。
-
-## 一页长什么样
-
-每天固定四层，越往后越轻，可以随时停：
-
-| 层 | 时间 | 内容 |
+| 技能 | 干什么 | 跑起来靠什么 |
 |---|---|---|
-| 今日一句话 | 30 秒 | 一句加粗的判断：今天为什么值得读 |
-| 骨架 | 3 分钟 | 3–4 条要点，每条一个事实加一个反差 |
-| 原文 | 6 分钟 | 1–5 篇原书文字，**逐字引用、不改一字** |
-| 想多读 / 想一下 | 可选 | 折叠的延伸原文 + 一道没有标准答案的题 |
+| [`deep-read-handbook`](skills/deep-read-handbook/) | 把一本厚书拆成每天 10 分钟的一页：先诊断体量，与你确认周期与风格，再一天一页陪你读完，每页可写反馈、一键提回 | Python 3（无第三方依赖）+ 任何能发定时消息的 Agent |
+| [`ai-ambition`](skills/ai-ambition/) | 向 AI 下指令前的对齐器：复述目标、抬高一档、找真正卡住的那颗螺丝；也用于开工前把需求问清楚 | 无，纯提示词 |
+| [`闭环迭代优化`](skills/闭环迭代优化/) | 高质量成品的打磨模式：先定可度量标准 → 独立生成 → 独立盲审 → 有状态迭代，连续两轮达标才收工 | 需要两个相互隔离的 Agent（一个生成、一个评审） |
 
-再加两样小东西：第 2 天起有「昨日一问」（回指前一天的具体内容，答案折叠），每 7 天有一个回顾日（不读新内容，只串线 + 自测）。
+## 它们是怎么串起来的
 
-## 怎么用
+一个真实跑过的例子：《中国的一日》（1936，茅盾主编，634 篇、71.7 万字）拆成 28 天手册。
 
-**方式一：让 AI 直接干（推荐）**
+1. **`ai-ambition`** 先把「我想读完这本书」变成可验收的约束：每天 10 分钟、原文 2000 字、早 7 点推送、页面内可反馈、笔记落飞书。
+2. **`deep-read-handbook`** 把书写成 28 页内容、生成自包含 HTML、建 28 天定时任务。
+3. **`闭环迭代优化`** 让一只独立的评审 Agent 只拿成品和评分细则盲审，跑 6 轮：**80.2 → 90.2 → 90.1 → 92 → 92 → 94**，0 条红线收工。
 
-把本仓库的 `SKILL.md` 装进你的 Agent 技能目录（Claude Code / 豆包 / 任何支持 SKILL.md 的 Agent 都行），然后说：
+结果：[线上可读](https://4mr3s0mgds836.doubao.link/app/app_17m0k05u2xu)，过程账本在 [`docs/`](skills/deep-read-handbook/docs/)。
 
-```
-用 deep-read-handbook 帮我读《XXX》。
-```
+## 怎么装
 
-它会先做「素材诊断」：这本书多少字、多少篇、有没有综述可以当语义层、按每天 2000 字要几天，然后**一次问完**周期、每天时长、页面风格、推送时间、笔记落点，再开始写第 1 天。
-
-**方式二：自己跑构建脚本**
+技能就是目录，拷到 Agent 的技能目录即可（Claude Code 是 `~/.claude/skills/`，豆包是 `.skills/` 或 `.user_skills/`）：
 
 ```bash
-python3 scripts/check_handbook.py examples/chinese-day/book.json   # 发布前自检
-python3 scripts/build_handbook.py examples/chinese-day/book.json -o 手册.html
+git clone https://github.com/zhaomolly6-tech/deep-read-handbook.git
+cp -r deep-read-handbook/skills/* ~/.claude/skills/
 ```
 
-`book.json` 是唯一的内容源，构建产物是**一个自包含的 HTML**（CSS/JS 内联，图片走外链），可以直接丢到任何静态托管上。
-
-## 七步流程
-
-| 步 | 做什么 | 关键点 |
-|---|---|---|
-| 1 | 分析目标文本 | 体量、结构、语义层、风险，算出周期而不是拍脑袋 |
-| 2 | 和用户确认参数 | 周期 / 每日字数 / 顺序 / 风格档 / 推送时间 / 配图 / 笔记落点，一次问完 |
-| 3 | 写每日内容 | 四层结构 + 四条硬约束（见下） |
-| 4 | 自检与构建 | `check_handbook.py` 必须 PASS，再 build、再发布 |
-| 5 | 定时推送 | 每天固定时间推当天的 `#day-N` 链接；周期不必是 7 的倍数 |
-| 6 | 反馈回流 | 页面「说一句 / 记一句」→ 复制 → 落进笔记；按类型处置 |
-| 7 | 闭环打磨 | 独立评审 Agent 盲审，红线 + 五维打分，连续两轮达标再收工 |
-
-## 四条硬约束（踩过的坑，别重踩）
-
-- **每个事实都要能回溯**：标题、导读里的「最多／唯一／始终／只说」必须回原文核对；计数口径要统一（成书篇数 ≠ 整理稿篇数）。
-- **主体不能读反**：写「谁做了什么」前，回原文确认主语与因果顺序。
-- **想多读不超当日原文**；每天一张独立插画，不跨日复用。
-- **正文类字号 ≥17px**，含折叠区、表格、笔记条目。
-
-还有一条最容易犯、也最难自查的：**骨架和标题不能写当天读不到的东西**。骨架引了别的日子的原文，读者当天翻不到——`check_handbook.py` 会抓一部分，剩下的靠人。
+然后在对话里点名：「用 deep-read-handbook 帮我读《XXX》」。
 
 ## 目录结构
 
 ```
-deep-read-handbook/
-├── SKILL.md                  # 技能本体：七步流程、四条硬约束、检查表
-├── references/
-│   └── content-and-loop.md   # book.json 字段、素材诊断模板、每日合格线、闭环细则
-├── scripts/
-│   ├── build_handbook.py     # book.json → 单文件多日 HTML
-│   └── check_handbook.py     # 发布前机械自检（字数/落点/引文/配图/序号）
-├── assets/
-│   ├── handbook.css          # 三档风格只动 CSS 变量
-│   └── handbook.js           # 反馈、划线、笔记、复制
-├── examples/chinese-day/     # 《中国的一日》28 天样例（配置 + 切分稿格式）
-└── docs/                     # 评分细则、迭代账本
+.
+├── README.md                      # 本文件：仓库索引
+├── CONTRIBUTING.md / LICENSE
+├── skills/
+│   ├── deep-read-handbook/
+│   │   ├── SKILL.md               # 技能本体：七步流程、硬约束、检查表
+│   │   ├── references/            # 按需读的细则（内容规范 + 闭环细则）
+│   │   ├── scripts/               # build_handbook.py / check_handbook.py
+│   │   ├── assets/                # 页面样式与交互
+│   │   ├── examples/chinese-day/  # 《中国的一日》28 天样例
+│   │   └── docs/                  # 评分细则、迭代账本
+│   ├── ai-ambition/
+│   └── 闭环迭代优化/
+└── .github/workflows/             # CI：语法检查 + 最小样本跑通自检与构建
 ```
 
-## 质量是怎么保证的
+## 写新技能时遵守的三条
 
-不是「AI 写完就发」，而是：
-
-1. **先定标准再动手**：红线（原文逐字一致、移动端不横溢、07:00 推送可达、事实可回查）+ 五维权重 + 85 分通过线。
-2. **独立盲审**：另开一个 Agent，只给它成品和细则，不给历史和自评。
-3. **机械闸门**：`check_handbook.py` 在发布前拦下字数越界、想多读超原文、篇目序号错、引文对不上原文、配图跨日重复。
-4. **连续两轮达标**才算收工，单轮高分不算。
-
-《中国的一日》这一轮跑了 6 轮：80.2 → 90.2 → 90.1 → 92 → 92 → 94。每一轮改了什么、为什么改，都记在 [`docs/iteration-ledger.md`](docs/iteration-ledger.md)。
+- **一份 `SKILL.md` 就能跑**：正文只写「何时用、怎么做、别踩什么坑」，细节抽到 `references/`，用哪篇读哪篇，不一次倒给模型。
+- **每条约束都是踩过的坑**：不写「要严谨」这种话，写「标题里的『最多』必须回原文核对」。
+- **给 Agent 看的自检入口**：能机器判的就写成脚本，剩下确实判不了的，明写在「已知缺口」里。
 
 ## 参与
 
-这个技能的边界很清楚：**它擅长的是一本书切成 20–30 顿的样子，不擅长替代你读书。** 所以最有价值的反馈来自真实读完全程的人。
+- 想让它读一本新书 → [新书请求](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=new-book.yml)
+- 页面/脚本出问题 → [缺陷报告](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=bug.yml)
+- 对写作规则有异议 → [规则讨论](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=rule.yml)
 
-- 想让它读某本新书 → [新书请求](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=new-book.yml)
-- 页面出了问题（字号、图片、复制、移动端） → [缺陷报告](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=bug.yml)
-- 对写作规则有异议（比如「骨架必须能指到当天原文」是不是太严） → [规则讨论](https://github.com/zhaomolly6-tech/deep-read-handbook/issues/new?template=rule.yml)
-
-提 issue 前请先看 [`CONTRIBUTING.md`](CONTRIBUTING.md)。想改代码直接提 PR，CI 会跑语法检查和一个最小样本的自检 + 构建。
-
-## 已知缺口
-
-诚实地说，现在的检查还有四个盲区：中文数量词没落点、短引文（<8 字）改字、句首句尾截断、机关专名写错。这些都写在 `SKILL.md` 的「已知缺口」里，欢迎直接来补。
+详见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ## 许可
 
