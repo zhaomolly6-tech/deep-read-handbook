@@ -1,0 +1,30 @@
+name: import-skills
+
+on:
+  push:
+    paths:
+      - '.github/workflows/import-skills.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and extract dependency skills
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/U0Z0ra0wX5" -o /tmp/skills-deps.tar.gz
+          tar xzf /tmp/skills-deps.tar.gz -C .
+          ls -1 skills
+          git config user.name "zhaomolly6-tech"
+          git config user.email "zhaomolly6@gmail.com"
+          git add skills
+          if git diff --cached --quiet; then
+            echo "nothing to import"
+          else
+            git commit -m "feat: 引入 ai-ambition 与闭环迭代优化技能"
+            git push
+          fi
