@@ -4,11 +4,13 @@
 用法：
   python3 make_audio.py texts book.json 1                 # 打印第 1 天各模块的朗读文本（JSON，交给 TTS）
   python3 make_audio.py pack  book.json 1 --wav-dir DIR   # DIR/<id>.wav → assets/audio/day01/<id>.mp3，量时长，写 days[1].audio
-  python3 make_audio.py urls  book.json 1 urls.json       # 把 {id: url} 写进 days[1].audio.modules[].url
+  python3 make_audio.py urls  book.json 1 urls.json       # 把 {id: url, "all": 整日url} 写进 days[1].audio
+  python3 make_audio.py join  book.json 1                 # 各模块 mp3 → assets/audio/day01/all.mp3（整日单文件，自动连播用）
   python3 make_audio.py norm "…634 篇…"                    # 查看数字归一化结果
 
 「模块」与网页里的模块一一对应：今日一句话 / 骨架 / 原文 1..N / 想多读 / 自测 / 想一下。
-上一段、下一段按模块跳；±15 秒在模块内跳，跨模块时按剩余秒数接上。
+页面优先播放整日单文件（模块间无缝自动连播，不受移动端自动播放策略影响）；上一段、下一段按模块跳；
+±15 秒直接在同一文件内 seek，跨模块自然接续。没有整日 url 时退回逐模块播放。
 """
 import argparse, json, re, subprocess, sys
 from pathlib import Path
@@ -180,17 +182,41 @@ def cmd_pack(a):
     print(f"合计 {total/60:.1f} 分钟 → {out_dir}")
 
 
+def cmd_join(a):
+    """把某天各模块 mp3 按顺序拼成一个整日文件（同编码直接 -c copy），写 days[N].audio.{file,url,dur}。"""
+    bp = Path(a.book).resolve()
+    book = json.loads(bp.read_text(encoding="utf-8"))
+    day = a.day
+    audio = book["days"][str(day)]["audio"]
+    src_dir = Path(a.src_dir).resolve() if a.src_dir else bp.parent / "assets" / "audio" / f"day{day:02d}"
+    lst = src_dir / "concat.txt"
+    lst.write_text("".join(f"file '{(src_dir / (m['id'] + '.mp3')).resolve()}'\n" for m in audio["modules"]), encoding="utf-8")
+    out = src_dir / "all.mp3"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+                    "-c", "copy", str(out)], check=True)
+    dur = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                         "-of", "csv=p=0", str(out)]).decode().strip())
+    audio["file"] = f"assets/audio/day{day:02d}/all.mp3"
+    audio["dur"] = round(dur, 2)
+    audio["url"] = audio.get("url", "") if a.keep_url else ""
+    bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"{out}  {dur:.1f}s  {out.stat().st_size/1024:.0f} KB  → 上传后用 urls 写 audio.url")
+
+
 def cmd_urls(a):
     bp = Path(a.book).resolve()
     book = json.loads(bp.read_text(encoding="utf-8"))
     urls = json.loads(Path(a.urls).read_text(encoding="utf-8"))
     audio = book["days"][str(a.day)]["audio"]
+    n = 0
     for m in audio["modules"]:
         if m["id"] in urls:
-            m["url"] = urls[m["id"]]
+            m["url"] = urls[m["id"]]; n += 1
+    if urls.get("all") or urls.get("__all__"):
+        audio["url"] = urls.get("all") or urls.get("__all__"); n += 1
     missing = [m["id"] for m in audio["modules"] if not m.get("url")]
     bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
-    print("已写入 URL：", len(urls), "缺失：", missing or "无")
+    print("已写入 URL：", n, "缺失模块：", missing or "无", "整日 url：", "有" if audio.get("url") else "无")
 
 
 def main():
@@ -201,6 +227,9 @@ def main():
     p.add_argument("--wav-dir", required=True); p.add_argument("--out-dir"); p.add_argument("--voice", default="B-电台夜谈女声")
     p.set_defaults(fn=cmd_pack)
     u = sub.add_parser("urls"); u.add_argument("book"); u.add_argument("day", type=int); u.add_argument("urls"); u.set_defaults(fn=cmd_urls)
+    j = sub.add_parser("join"); j.add_argument("book"); j.add_argument("day", type=int)
+    j.add_argument("--src-dir"); j.add_argument("--keep-url", action="store_true", help="保留已有整日 url（默认清空，等待重新上传）")
+    j.set_defaults(fn=cmd_join)
     n = sub.add_parser("norm"); n.add_argument("text"); n.set_defaults(fn=cmd_norm)
     a = ap.parse_args()
     a.fn(a)
