@@ -108,6 +108,13 @@ def render_day(d, root, sched, next_day):
     img = ""
     if d.get("image"):
         img = f'<figure class="cover"><img src="{html.escape(d["image"])}" alt="{html.escape(d.get("image_alt",""))}" loading="lazy"><figcaption>{inline(d.get("caption",""))}</figcaption></figure>'
+    listen = ""
+    aud = d.get("audio") or {}
+    amods = [m for m in aud.get("modules", []) if m.get("url")]
+    if amods:
+        total = sum(float(m.get("dur", 0)) for m in amods)
+        listen = (f'<div class="listen-row"><button class="listen-cta" data-day="{day}">🎧 听书模式'
+                  f'<small>{len(amods)} 段 · 约 {max(1, round(total / 60))} 分钟</small></button></div>')
     think = ""
     if d.get("think"):
         think = mod(day, f"d{day}-think", "想一下", "想一下", "不用写答案",
@@ -135,6 +142,7 @@ def render_day(d, root, sched, next_day):
     <div class="sub">{inline(d["sub"])}</div>
     <div class="meta"><span>约 {mins} 分钟</span>{f"<span>原文 {chars:,} 字</span>" if chars else ""}{"".join(f"<span>{inline(x)}</span>" for x in d.get("tags",[]))}</div>
     {img}
+    {listen}
   </div>
   {mod(day, f"d{day}-lead", "今日一句话", "30 秒", "先知道今天看什么", f'<p class="lead">{inline(d["lead"])}</p>')}
   {rec}
@@ -171,7 +179,51 @@ def render_notes(title):
     return f'''<div class="view" id="notes"><div class="hero"><div class="kicker">沉淀</div><h1>我的笔记</h1>
 <div class="sub">你在各模块写的反馈和划线都存在这里。复制后发给助手，助手会据此更新手册，并把你的笔记整理成读书笔记。</div></div>
 <div class="mod"><div class="toolbar"><button class="btn primary" data-copy="new">复制未发送的笔记</button><button class="btn" data-copy="all">复制全部</button></div>
-<div class="note" style="margin-bottom:10px">复制后，回到对话里粘贴发送即可。</div><div id="notes-list"></div></div></div>'''
+<div class="note" style="margin-bottom:10px">复制后，回到豆包对话粘贴发送即可。</div><div id="notes-list"></div></div></div>'''
+
+
+DRIVE_HTML = '''
+<div id="drive" class="drive" hidden>
+  <div class="dv-top">
+    <div class="dv-day"><b id="dvDay">第 1 天</b><span id="dvTitle"></span></div>
+    <button class="dv-exit" id="dvExit">退出并复制</button>
+  </div>
+  <div class="dv-mid">
+    <div class="dv-idx" id="dvIdx">1 / 7</div>
+    <div class="dv-mod" id="dvMod">今日一句话</div>
+    <div class="dv-bar"><i id="dvBar"></i></div>
+    <div class="dv-time" id="dvTime">00:00 / 00:00</div>
+  </div>
+  <div class="dv-ctrl">
+    <button class="dv-btn" id="dvPrev"><i>⏮</i><span>上一段</span></button>
+    <button class="dv-btn" id="dvBack"><i>↺</i><span>15 秒</span></button>
+    <button class="dv-btn main" id="dvPlay"><i>▶</i><span>播放</span></button>
+    <button class="dv-btn" id="dvFwd"><i>↻</i><span>15 秒</span></button>
+    <button class="dv-btn" id="dvNext"><i>⏭</i><span>下一段</span></button>
+  </div>
+  <button class="dv-note" id="dvNote">🎙 记一句 / 问一下</button>
+</div>
+
+<div id="dvSheet" class="dv-sheet" hidden>
+  <div class="dv-card">
+    <div class="dv-card-h">记一句 / 问一下 · <span id="dvAnchor"></span></div>
+    <textarea id="dvText" placeholder="按键盘上的麦克风，用语音输入法说一句…"></textarea>
+    <div class="dv-card-b">
+      <button class="dv-save" id="dvSave">存下，继续听</button>
+      <button class="dv-cancel" id="dvCancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<div id="dvDone" class="dv-done" hidden>
+  <div class="dv-done-box">
+    <div class="dv-ok" id="dvOk">✓</div>
+    <div class="dv-done-t" id="dvDoneT"></div>
+    <div class="dv-done-s" id="dvDoneS"></div>
+    <button class="dv-back" id="dvBack2">返回豆包</button>
+  </div>
+</div>
+'''
 
 
 def main():
@@ -194,6 +246,13 @@ def main():
         parts.append(render_day(days[s["day"]], root, sched, nxt))
     css = (HERE / "assets" / "handbook.css").read_text(encoding="utf-8")
     js = (HERE / "assets" / "handbook.js").read_text(encoding="utf-8")
+    audio = {}
+    for k, d in days.items():
+        am = [m for m in (d.get("audio") or {}).get("modules", []) if m.get("url")]
+        if am:
+            audio[str(k)] = {"voice": (d.get("audio") or {}).get("voice", ""),
+                             "modules": [{"id": m["id"], "title": m["title"], "dur": m["dur"], "url": m["url"]} for m in am]}
+    audio_js = json.dumps(audio, ensure_ascii=False).replace("</", "<\\/")
     title = book["title"]
     page = f'''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>{html.escape(title)}</title>
 <link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap">
@@ -205,7 +264,8 @@ def main():
 <button class="selpop" id="selpop">记一句</button>
 <footer class="foot">{inline(book.get("footer",""))}</footer>
 </div>
-<script>window.TOTAL_DAYS={len(sched)};</script><script>{js}</script></body></html>'''
+{DRIVE_HTML}
+<script>window.TOTAL_DAYS={len(sched)};</script><script>window.AUDIO={audio_js};</script><script>{js}</script></body></html>'''
     Path(a.out).write_text(page, encoding="utf-8")
     print(f"ok -> {a.out}  days={len(days)}/{len(sched)}  {len(page)/1024:.0f} KB")
 
