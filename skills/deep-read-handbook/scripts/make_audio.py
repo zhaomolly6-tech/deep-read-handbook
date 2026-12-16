@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""听书音频流水线：book.json → 每日「模块」朗读文本 → MP3 清单 → 写回 book.json。
+"""听书音频流水线：book.json → 每日「模块」→「片段」→ MP3 → 拼接 → 写回 book.json。
 
 用法：
-  python3 make_audio.py texts book.json 1                 # 打印第 1 天各模块的朗读文本（JSON，交给 TTS）
-  python3 make_audio.py pack  book.json 1 --wav-dir DIR   # DIR/<id>.wav → assets/audio/day01/<id>.mp3，量时长，写 days[1].audio
+  python3 make_audio.py plan  book.json 1 -o plan.json      # 拆片段：非原文→TTS，原书自然段→文生精录（一段一片，超长在句末切）
+  python3 make_audio.py tts   plan.json --out-dir DIR     # 用 edge-tts 生成 TTS 片段 → DIR/<clip>.mp3
+  （文生片段由 Agent 并行调 audio_to_audio_plus，结果存 DIR/<clip>.wav；连续两次审核失败 → downgrade）
+  python3 make_audio.py downgrade plan.json --out-dir DIR orig1_03
+  python3 make_audio.py assemble plan.json --book book.json --clip-dir DIR   # 片段→模块（段间停顿）→ all.mp3（模块间停顿）
+  python3 make_audio.py texts book.json 1                 # 打印第 1 天各模块的朗读文本（整段，仅备用）
+  python3 make_audio.py pack  book.json 1 --wav-dir DIR   # DIR/<id>.wav → assets/audio/day01/<id>.mp3，量时长，写 days[1].audio（整模块一版，旧流程）
   python3 make_audio.py urls  book.json 1 urls.json       # 把 {id: url, "all": 整日url} 写进 days[1].audio
   python3 make_audio.py join  book.json 1                 # 各模块 mp3 → assets/audio/day01/all.mp3（整日单文件，自动连播用）
   python3 make_audio.py norm "…634 篇…"                    # 查看数字归一化结果
 
 「模块」与网页里的模块一一对应：今日一句话 / 骨架 / 原文 1..N / 想多读 / 自测 / 想一下。
-页面优先播放整日单文件（模块间无缝自动连播，不受移动端自动播放策略影响）；上一段、下一段按模块跳；
+片段之间的停顿：同一模块内段与段之间 GAP_CLIP 秒，模块之间 GAP_MODULE 秒（拼进文件里，页面按 start 偏移跳转）。
+页面优先播放整日单文件（模块间自动连播，不受移动端自动播放策略影响）；上一段、下一段按模块跳；
 ±15 秒直接在同一文件内 seek，跨模块自然接续。没有整日 url 时退回逐模块播放。
 """
 import argparse, json, re, subprocess, sys
@@ -20,6 +26,10 @@ sys.path.insert(0, str(HERE))
 from build_handbook import load_source  # noqa: E402
 
 CN_D = "零一二三四五六七八九"
+GAP_CLIP = 0.45      # 同一模块内，段与段之间的停顿（秒）
+GAP_MODULE = 0.9     # 模块之间的停顿（秒）
+MAX_GEN_CHARS = 420  # 文生音频单次上限；超出的自然段在一句完整的话结束后切分
+TTS_VOICE = {"voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz"}   # 晓晓 · 夜谈慢速
 
 
 def _zh_int(n: int) -> str:
@@ -94,8 +104,85 @@ def src_text(root: Path, item: dict) -> str:
     return " ".join(out)
 
 
+def src_paras(root: Path, item: dict):
+    """返回 item 引用到的原书自然段列表（顺序、逐字）。"""
+    paras = load_source(root, item["file"])
+    skip = {int(x) for x in item.get("skip", [])}
+    out = []
+    for a, b in item["ranges"]:
+        a, b = int(a), int(b)
+        for k in range(a, min(b, len(paras)) + 1):
+            p = paras[k - 1]
+            if k in skip or p.strip("|｜ ") == "":
+                continue
+            out.append(p)
+    return out
+
+
+def split_sentences(text: str, max_chars: int = MAX_GEN_CHARS):
+    """按句切分；一句完整的话结束后才断开。单句超长时才硬切。"""
+    sents = re.findall(r"[^。！？；!?;]*[。！？；!?;][”’」』）)]*|.+$", text)
+    sents = [s for s in sents if s.strip()]
+    out, cur = [], ""
+    for s in sents:
+        if cur and len(cur) + len(s) > max_chars:
+            out.append(cur)
+            cur = ""
+        cur += s
+        while len(cur) > max_chars:          # 单句就超长：硬切
+            out.append(cur[:max_chars])
+            cur = cur[max_chars:]
+    if cur:
+        out.append(cur)
+    return out
+
+
+def day_clips(book: dict, book_dir: Path, day: int):
+    """把一天拆成「模块 → 片段」：非原文（导语/骨架/自测/想一下/原文的读前一句）走 TTS，原书自然段走文生音频精录。"""
+    d = book["days"][str(day)]
+    root = (book_dir / book.get("source_root", ".")).resolve()
+    mods = []
+
+    def add(mid, kind, title, clips):
+        for i, c in enumerate(clips):
+            c["id"] = f"{mid}_{i:02d}"
+            c["text"] = normalize(c["text"])
+        mods.append({"id": mid, "kind": kind, "title": title, "clips": clips})
+
+    def tts(*parts):
+        return {"engine": "tts", "text": join_blocks(*parts)}
+
+    def gen(paras):
+        return [{"engine": "gen", "text": s} for p in paras for s in split_sentences(p)]
+
+    add("lead", "lead", "今日一句话", [tts(f"第 {day} 天，{plain(d['title'])}", d.get("lead", ""))])
+    r = d.get("recall")
+    if r:
+        add("recall", "recall", "昨日一问", [tts("昨日一问：" + plain(r["q"]), "答案：" + plain(r["a"]))])
+    sk = d.get("skeleton")
+    if sk:
+        add("skel", "skel", "骨架 · " + plain(sk["title"]),
+            [tts(plain(sk["title"]), " ".join(plain(p) for p in sk.get("points", [])))])
+    for i, o in enumerate(d.get("originals", []), 1):
+        add(f"orig{i}", "orig", f"原文 {i} · {plain(o['title'])}",
+            [tts(plain(o["title"]), plain(o["guide"]))] + gen(src_paras(root, o)))
+    for i, m in enumerate(d.get("more", []), 1):
+        title = plain(m["title"]).replace("想多读：", "").strip()
+        if "file" in m:
+            add(f"more{i}", "more", "想多读 · " + title, [tts(title)] + gen(src_paras(root, m)))
+        else:
+            t = m.get("text", "")
+            add(f"more{i}", "more", "想多读 · " + title, [tts(title, " ".join(t) if isinstance(t, list) else str(t))])
+    if d.get("quiz"):
+        add("quiz", "quiz", "自测", [tts(" ".join(f"{i}、{plain(q['q'])} 答案：{plain(q['a'])}"
+                                               for i, q in enumerate(d["quiz"], 1)))])
+    if d.get("think"):
+        add("think", "think", "想一下", [tts(d["think"], d.get("think_note", ""))])
+    return mods
+
+
 def day_modules(book: dict, book_dir: Path, day: int):
-    """返回该天要朗读的模块列表 [{id, kind, title, text}]，顺序与页面一致。"""
+    """返回该天要朗读的模块列表 [{id, kind, title, text}]（整模块一段文本，旧流程 / 备用）。"""
     d = book["days"][str(day)]
     root = (book_dir / book.get("source_root", ".")).resolve()
     mods = []
@@ -153,6 +240,143 @@ def cmd_norm(a):
     print(normalize(a.text))
 
 
+def cmd_plan(a):
+    """输出片段清单 plan.json；TTS 与文生音频都按它生成，最后 assemble 按它拼接。"""
+    bp = Path(a.book).resolve()
+    book = json.loads(bp.read_text(encoding="utf-8"))
+    mods = day_clips(book, bp.parent, a.day)
+    plan = {"day": a.day, "gap_clip": GAP_CLIP, "gap_module": GAP_MODULE, "tts": TTS_VOICE,
+            "voice": a.voice, "modules": mods}
+    Path(a.out).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+    for m in mods:
+        n_t = sum(1 for c in m["clips"] if c["engine"] == "tts")
+        n_g = len(m["clips"]) - n_t
+        print(f"{m['id']:7s} TTS {n_t} 片  文生 {n_g} 片  {sum(len(c['text']) for c in m['clips'])} 字")
+    print("→", a.out)
+
+
+def cmd_tts(a):
+    """用 edge-tts 生成 engine=tts 的片段（以及 --with-missing 时缺文件的片段）到 --out-dir/<clip>.mp3。"""
+    import asyncio
+    import edge_tts
+    plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
+    out_dir = Path(a.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    v = plan.get("tts", TTS_VOICE)
+    ids = set(a.ids) if a.ids else None
+    jobs = []
+    for m in plan["modules"]:
+        for c in m["clips"]:
+            want = c["engine"] == "tts" or (a.with_missing and not (out_dir / f"{c['id']}.wav").exists()
+                                            and not (out_dir / f"{c['id']}.mp3").exists())
+            if want and (ids is None or c["id"] in ids):
+                jobs.append(c)
+
+    async def run():
+        sem = asyncio.Semaphore(4)
+
+        async def one(c):
+            async with sem:
+                for attempt in range(4):
+                    try:
+                        await edge_tts.Communicate(c["text"], v["voice"], rate=v["rate"], pitch=v["pitch"]).save(
+                            str(out_dir / f"{c['id']}.mp3"))
+                        return
+                    except Exception:  # noqa: BLE001
+                        if attempt == 3:
+                            raise
+                        await asyncio.sleep(1.5 * (attempt + 1))
+        await asyncio.gather(*(one(c) for c in jobs))
+    asyncio.run(run())
+    print(f"TTS {len(jobs)} 片 → {out_dir}")
+
+
+def cmd_downgrade(a):
+    """把某个文生片段改为 TTS（连续两次审核失败后用），并顺手生成。"""
+    p = Path(a.plan)
+    plan = json.loads(p.read_text(encoding="utf-8"))
+    hit = False
+    for m in plan["modules"]:
+        for c in m["clips"]:
+            if c["id"] in a.ids and c["engine"] == "gen":
+                c["engine"] = "tts"
+                c["downgraded"] = True
+                hit = True
+    p.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+    if not hit:
+        raise SystemExit("没有找到可降级的文生片段")
+    a.with_missing = False
+    cmd_tts(a)
+
+
+def _silence(path: Path, secs: float):
+    """与模块同参数（24k 单声道 48k mp3）的静音文件，供 concat -c copy 插停顿。"""
+    if not path.exists():
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+                        "-t", f"{secs}", "-c:a", "libmp3lame", "-b:a", "48k", str(path)], check=True)
+    return path
+
+
+def _concat(parts, out: Path):
+    lst = out.with_suffix(".txt")
+    lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts), encoding="utf-8")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+                    "-c", "copy", str(out)], check=True)
+    lst.unlink(missing_ok=True)
+
+
+def _dur(p: Path) -> float:
+    return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                          "-of", "csv=p=0", str(p)]).decode().strip())
+
+
+def cmd_assemble(a):
+    """按 plan 把片段拼成模块 mp3（段间停顿）→ 写 days[N].audio；再 join 成整日单文件（模块间停顿）。"""
+    bp = Path(a.book).resolve()
+    book = json.loads(bp.read_text(encoding="utf-8"))
+    plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
+    clip_dir = Path(a.clip_dir).resolve()
+    day = plan["day"]
+    out_dir = Path(a.out_dir).resolve() if a.out_dir else bp.parent / "assets" / "audio" / f"day{day:02d}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tmp = out_dir / "_clips"
+    tmp.mkdir(exist_ok=True)
+    sil_c = _silence(tmp / f"sil_{plan['gap_clip']}.mp3", plan["gap_clip"])
+    out, report = [], []
+    for m in plan["modules"]:
+        parts = []
+        for c in m["clips"]:
+            src = next((clip_dir / f"{c['id']}{ext}" for ext in (".wav", ".mp3")
+                        if (clip_dir / f"{c['id']}{ext}").exists()), None)
+            if src is None:
+                raise SystemExit(f"缺片段：{c['id']}（{c['engine']}）")
+            norm = tmp / f"{c['id']}.mp3"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", "24000",
+                            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-b:a", "48k", str(norm)], check=True)
+            if parts:
+                parts.append(sil_c)
+            parts.append(norm)
+            report.append((c["id"], c["engine"], src.suffix, round(_dur(norm), 1)))
+        mp3 = out_dir / f"{m['id']}.mp3"
+        _concat(parts, mp3)
+        out.append({"id": m["id"], "kind": m["kind"], "title": m["title"], "dur": round(_dur(mp3), 2),
+                    "file": f"assets/audio/day{day:02d}/{m['id']}.mp3", "url": "",
+                    "engines": sorted({c["engine"] for c in m["clips"]})})
+    prev = (book["days"][str(day)].get("audio") or {})
+    prev_urls = {m["id"]: m.get("url") for m in prev.get("modules", [])}
+    for m in out:
+        m["url"] = prev_urls.get(m["id"], "") if a.keep_urls else ""
+    book["days"][str(day)]["audio"] = {"voice": plan.get("voice", ""), "gap": plan["gap_module"],
+                                      "gap_clip": plan["gap_clip"], "modules": out}
+    bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
+    for r in report:
+        print(f"  {r[0]:10s} {r[1]:3s} {r[2]:5s} {r[3]:6.1f}s")
+    for m in out:
+        print(f"{m['dur']:7.1f}s  {m['id']:7s}  {m['title']}")
+    a.src_dir, a.keep_url, a.day = str(out_dir), False, day
+    cmd_join(a)
+
+
 def cmd_pack(a):
     bp = Path(a.book).resolve()
     book = json.loads(bp.read_text(encoding="utf-8"))
@@ -170,8 +394,7 @@ def cmd_pack(a):
         mp3 = out_dir / f"{m['id']}.mp3"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-ac", "1", "-ar", "24000",
                         "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-b:a", "48k", str(mp3)], check=True)
-        dur = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                             "-of", "csv=p=0", str(mp3)]).decode().strip())
+        dur = _dur(mp3)
         out.append({"id": m["id"], "kind": m["kind"], "title": m["title"], "dur": round(dur, 2),
                     "file": f"assets/audio/day{a.day:02d}/{m['id']}.mp3", "url": prev_urls.get(m["id"], "")})
     book["days"][str(a.day)]["audio"] = {"voice": a.voice, "modules": out}
@@ -183,24 +406,27 @@ def cmd_pack(a):
 
 
 def cmd_join(a):
-    """把某天各模块 mp3 按顺序拼成一个整日文件（同编码直接 -c copy），写 days[N].audio.{file,url,dur}。"""
+    """把某天各模块 mp3 按顺序拼成一个整日文件，模块之间插 GAP 秒静音；写 days[N].audio.{file,url,dur}。"""
     bp = Path(a.book).resolve()
     book = json.loads(bp.read_text(encoding="utf-8"))
     day = a.day
     audio = book["days"][str(day)]["audio"]
     src_dir = Path(a.src_dir).resolve() if a.src_dir else bp.parent / "assets" / "audio" / f"day{day:02d}"
-    lst = src_dir / "concat.txt"
-    lst.write_text("".join(f"file '{(src_dir / (m['id'] + '.mp3')).resolve()}'\n" for m in audio["modules"]), encoding="utf-8")
+    gap = float(audio.get("gap", GAP_MODULE))
+    sil = _silence(src_dir / f"_sil_{gap}.mp3", gap)
+    parts = []
+    for i, m in enumerate(audio["modules"]):
+        if i:
+            parts.append(sil)
+        parts.append(src_dir / f"{m['id']}.mp3")
     out = src_dir / "all.mp3"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
-                    "-c", "copy", str(out)], check=True)
-    dur = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                         "-of", "csv=p=0", str(out)]).decode().strip())
+    _concat(parts, out)
+    dur = _dur(out)
     audio["file"] = f"assets/audio/day{day:02d}/all.mp3"
     audio["dur"] = round(dur, 2)
     audio["url"] = audio.get("url", "") if a.keep_url else ""
     bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"{out}  {dur:.1f}s  {out.stat().st_size/1024:.0f} KB  → 上传后用 urls 写 audio.url")
+    print(f"{out}  {dur:.1f}s  {out.stat().st_size/1024:.0f} KB  模块间停顿 {gap}s  → 上传后用 urls 写 audio.url")
 
 
 def cmd_urls(a):
@@ -230,6 +456,20 @@ def main():
     j = sub.add_parser("join"); j.add_argument("book"); j.add_argument("day", type=int)
     j.add_argument("--src-dir"); j.add_argument("--keep-url", action="store_true", help="保留已有整日 url（默认清空，等待重新上传）")
     j.set_defaults(fn=cmd_join)
+    pl = sub.add_parser("plan", help="拆片段：非原文 TTS、原书自然段文生精录")
+    pl.add_argument("book"); pl.add_argument("day", type=int); pl.add_argument("-o", "--out", required=True)
+    pl.add_argument("--voice", default="晓晓(非原文) + 文生精录(原文)"); pl.set_defaults(fn=cmd_plan)
+    ts = sub.add_parser("tts", help="用 edge-tts 生成 TTS 片段")
+    ts.add_argument("plan"); ts.add_argument("--out-dir", required=True); ts.add_argument("--ids", nargs="*")
+    ts.add_argument("--with-missing", action="store_true", help="顺带生成缺文件的文生片段（降级用）")
+    ts.set_defaults(fn=cmd_tts)
+    dg = sub.add_parser("downgrade", help="把文生片段降级为 TTS 并生成")
+    dg.add_argument("plan"); dg.add_argument("--out-dir", required=True); dg.add_argument("ids", nargs="+")
+    dg.set_defaults(fn=cmd_downgrade)
+    asm = sub.add_parser("assemble", help="片段 → 模块 mp3（段间停顿）→ 整日单文件（模块间停顿）")
+    asm.add_argument("plan"); asm.add_argument("--book", required=True); asm.add_argument("--clip-dir", required=True)
+    asm.add_argument("--out-dir"); asm.add_argument("--keep-urls", action="store_true")
+    asm.set_defaults(fn=cmd_assemble)
     n = sub.add_parser("norm"); n.add_argument("text"); n.set_defaults(fn=cmd_norm)
     a = ap.parse_args()
     a.fn(a)

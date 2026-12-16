@@ -253,10 +253,11 @@ def main():
         if not am:
             continue
         start, mods = 0.0, []
+        gap = float(aud.get("gap", 0))   # 模块间停顿已拼进整日文件，起始秒要把它算进去
         for m in am:
             mods.append({"id": m["id"], "title": m["title"], "dur": m["dur"], "url": m["url"], "start": round(start, 2)})
-            start += float(m["dur"])
-        audio[str(k)] = {"voice": aud.get("voice", ""), "modules": mods,
+            start += float(m["dur"]) + gap
+        audio[str(k)] = {"voice": aud.get("voice", ""), "modules": mods, "gap": gap,
                          "url": aud.get("url", ""), "dur": aud.get("dur") or round(start, 2)}
     audio_js = json.dumps(audio, ensure_ascii=False).replace("</", "<\\/")
     title = book["title"]
