@@ -51,12 +51,13 @@ description: >-
 
 写作要求：说人话、短句、结论先行、不堆术语；导读不替读者下结论。
 
-**四条硬约束（评审红线来源，来自三轮迭代的教训）：**
+**五条硬约束（评审红线来源，来自三轮迭代的教训）：**
 
 - **每个事实都要能回溯。**标题、副标题、导读里的「最多／第一／唯一／始终／只说」这类绝对表述，必须先在原书或语义层核对；拿不准就换成可核对的数字。计数口径要统一（例：成书篇数 ≠ 整理稿篇数），同一页不能出现两个互相打架的数。
 - **主体不能读反。**写「谁做了什么」前，回原文确认动作的主语与因果顺序。
 - **「想多读」总量不超过当日原文；单日原文不超预算上限。**
 - **每天一张独立插画**，不跨日复用；全书同一风格；图注注明是 AI 意象、非史料。
+- **模块之间不重复原文。**同一自然段只能被一个模块引用（原文 1..N 与「想多读」的 `ranges` 不得交集）；导语、骨架、回顾、想一下不得连续 ≥10 字照抄当日原文，也不要复述原文里紧接着就会念到的统计数字、名单或整句引语（骨架给判断，原文给证据；「读前一句」只给一个读前需要的事实或反差）。
 
 ## 第 4 步：构建与发布
 
@@ -66,7 +67,7 @@ python3 <SKILL_DIR>/scripts/build_handbook.py <项目>/book.json -o <项目>/手
 cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx]
 ```
 
-`check_handbook.py` 是发布前的机械闸门：每日原文字数区间（`book.json` 可用 `daily_min`/`daily_max` 改，默认 1500–2500）、想多读是否超当日原文、原文标题序号是否连续、标题「读 N 条」与条数是否一致、配图是否跨日重复、骨架是否 3–4 条；并把每处绝对表述（最多／唯一／始终／只说／第一）和全书数字清单打出来，供逐条回查出处。脚本只挡机械错，语义错仍要靠第 3 步的四条硬约束。
+`check_handbook.py` 是发布前的机械闸门：每日原文字数区间（`book.json` 可用 `daily_min`/`daily_max` 改，默认 1500–2500）、想多读是否超当日原文、原文标题序号是否连续、标题「读 N 条」与条数是否一致、配图是否跨日重复、骨架是否 3–4 条；并把每处绝对表述（最多／唯一／始终／只说／第一）和全书数字清单打出来，供逐条回查出处；另查模块间原文不重叠（同一自然段被两个模块引用、导语/骨架/回顾/想一下连续 ≥10 字照抄当日原文均 FAIL）。脚本只挡机械错，语义错仍要靠第 3 步的五条硬约束。
 
 - `source_root` 指向切分稿目录；`ranges` 是正文自然段序号（从 1 起，不含标题行与引言行），上限写 99 表示到文末；`skip` 跳过 OCR 噪声段（纯符号、图注残留）。**跳段前先确认跳的不是问答或关键转承**。
 - 生成后必查：`shot.py <页面> --only mobile --eval` 检查 `scrollWidth`、最小字号（≥17px，含折叠区与表格）、裂图、控制台报错。
@@ -113,14 +114,14 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 
 每轮快照要连**活文件**一起拷：`SKILL.md`、`references/`、`scripts/` 都要进 `runs/vN/`，别只拷一份上一轮留下的副本——评审会拿快照跟活文件比 md5，对不上就等于证据链断了。
 
-前 3 天内容做完、正式推送前，用 `闭环迭代优化` 打磨一轮：把本文档的四条硬约束落成评分细则（红线 + 五维权重 + 85 分通过线），另开**独立评审 Agent**（只给细则与成品，不给历史与自评）盲审，生成端据缺陷清单改，连续两轮达标再收工。实测清单：反馈表单能开、划线能记、复制格式对、字号 ≥17px、想多读不超原文、图片逐日加载。
+前 3 天内容做完、正式推送前，用 `闭环迭代优化` 打磨一轮：把本文档的五条硬约束落成评分细则（红线 + 五维权重 + 85 分通过线），另开**独立评审 Agent**（只给细则与成品，不给历史与自评）盲审，生成端据缺陷清单改，连续两轮达标再收工。实测清单：反馈表单能开、划线能记、复制格式对、字号 ≥17px、想多读不超原文、图片逐日加载。
 
 ## 第 8 步：听书模式（可选，驾驶场景）
 
 给某一天做了音频（`days[N].audio`）后，重建页面会自动在当天页首出现「🎧 听书模式」按钮，点开是全屏深色驾驶模式：
 
 - **五个大按钮一排**：⏮ 上一段 ｜ ↺ 15 秒 ｜ ⏯ 播放/暂停 ｜ ↻ 15 秒 ｜ ⏭ 下一段。**上一段、下一段按模块跳**（当前段已听超过 5 秒时「上一段」先回到本段开头，和音乐播放器一致）；±15 秒跨模块自然接续。
-- **模块之间自动连播，带短停顿**：各模块 mp3 用 `make_audio.py assemble / join` 拼成一个整日单文件，**模块之间留 0.9 秒、模块内段落之间留 0.45 秒静音**（像朗读者换气，不是硬切）。页面只加载这一个 `<audio>`，模块切换只是在同一文件内 seek——不换 `src`，就不会触发移动端「非用户手势不能 play()」的限制，一段读完停顿半秒后自动接下一段。
+- **模块之间自动连播，带短停顿**：各模块 mp3 用 `make_audio.py assemble / join` 拼成一个整日单文件，**模块之间留 1.5 秒、模块内段落之间留 0.45 秒静音**（像朗读者换气，不是硬切）。页面只加载这一个 `<audio>`，模块切换只是在同一文件内 seek——不换 `src`，就不会触发移动端「非用户手势不能 play()」的限制，一段读完停顿后自动接下一段。
 - **🎙 记一句 / 问一下**：点一下暂停并弹输入框（手机语音输入法说一句），「存下，继续听」把问题连同「第几天 · 哪个模块 · 第几秒」存进待问清单并自动续播；可连记多条。
 - **退出并复制**：把待问清单拼成 `# 听书提问` 的 Markdown 列表写进剪贴板并清空清单，显示「已复制 N 条，去豆包粘贴发送」和「返回豆包」大按钮（`window.close()` 被拦时退回 `history.back()`）。豆包回答后，再点当天入口（文案已变成「▶ 继续听书 · 模块 · 分:秒」）就从断点接着读。
 
@@ -128,12 +129,21 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 
 `scripts/make_audio.py` 管「拆片段 / TTS / 转码拼接 / 写回 book.json」；原书原文的文生精录由 Agent 用 `audio_to_audio_plus`（参考音色）并行完成。
 
-1. **定音色（一本书只做一次）**：用同一段文字（建议拿第 1 天「今日一句话」）生成 5–6 个候选让用户挑，附上一句设定说明（如「晓晓 · 语速 −8% · 音高 −4Hz · 夜谈感」）。默认两种声音搭配：**非原文用固定音色 TTS**（edge-tts `zh-CN-XiaoxiaoNeural` + `rate=-8%` + `pitch=-4Hz`，像主持人）；**原文用文生音频精录**（`audio_to_audio_plus` 参考音色，像朗读者，有随内容的轻重缓急）。
+**目录归属**：`book.json`、`plan.json`、`clips/`、`assets/audio/`、`assets/voice/` 都是**当前这本书的项目工作区文件**，放书的项目目录（`book.json` 在项目根），不要放进本技能目录；技能目录只放 `SKILL.md`、`scripts/`、`assets/`（页面模板）、`references/`。
+
+1. **定音色（一本新书做一次，结果写进 `book.json`）**：先读第 1 天「今日一句话」，按这本书的内容与情感挑 5–6 个候选（TTS 与文生参考音色都可混入）生成样音让用户挑，每个附一句设定说明。选定后写入 `book.json` 顶层 `voice`，全书复用：
+   ```json
+   "voice": {
+     "tts": {"name": "晓晓 · 夜谈慢速", "voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz"},
+     "gen": {"name": "音色 B · 电台夜谈女声", "ref_url": "https://…稳定地址", "ref_file": "assets/voice/refB.mp3"}
+   }
+   ```
+   默认搭配：**非原文用固定音色 TTS**（晓晓 02：`zh-CN-XiaoxiaoNeural` + `rate=-8%` + `pitch=-4Hz`，像主持人）；**原文用文生音频精录**（`audio_to_audio_plus`，参考音色 = `voice.gen.ref_url`，像朗读者，有随内容的轻重缓急）。参考音色音频存项目目录 `assets/voice/`，用 `lark-cli drive +html-image-upload` 换稳定 URL 填 `ref_url`。`plan` 会自动读取 `voice`；临时换音色用 `--tts-voice/--tts-rate/--tts-pitch`（如 `--tts-rate=-10%`），不用改代码。
 2. **拆片段**：`python3 make_audio.py plan book.json N -o plan.json` → 每天 7 个模块，每个模块再拆成「片段」：导语、骨架、原文的读前一句、自测、想一下都是 `tts` 片段；**原书自然段一段一个 `gen` 片段**（一段完整的话给模型，朗读才连贯）；单段超过 420 字时只在一句完整的话结束后切分。数字已中文归一化（34.9%→百分之三十四点九、1936 年→一九三六年、4–5%→百分之四到五），原文文字本身不动。
 3. **生成**：
    - TTS：`python3 make_audio.py tts plan.json --out-dir DIR` → `DIR/<片段>.mp3`，几秒完成。
    - 文生精录：把每个 `gen` 片段并行调 `audio_to_audio_plus`（prompt：「参考 @音频1 的音色、语气和语速……逐字朗读下面这段中文，纯人声」+ 片段原文），结果下载为 `DIR/<片段>.wav`。每片 1–3 分钟，一次一片不要合并。**同一片段连续两次因审核被拦 → 降级为 TTS**：`python3 make_audio.py downgrade plan.json --out-dir DIR <片段id>`，不改原文去迁就审核。
-4. **拼接 + 上传**：`python3 make_audio.py assemble plan.json --book book.json N --clip-dir DIR` 把每个片段统一成 24k 单声道 48kbps + `loudnorm=I=-16:TP=-1.5:LRA=11`，**片段之间插 0.45 秒停顿**拼成模块 mp3，**模块之间插 0.9 秒停顿**拼成 `assets/audio/dayNN/all.mp3`，量时长、写 `days[N].audio`（含 `gap`）。对 7 个模块 mp3 和 `all.mp3` 跑 `lark-cli drive +html-image-upload --file x.mp3 --format json` 取 `data.url`，存成 `{id: url, "all": 整日url}` 的 `urls.json` → `python3 make_audio.py urls book.json N urls.json`。
+4. **拼接 + 上传**：`python3 make_audio.py assemble plan.json --book book.json N --clip-dir DIR` 把每个片段统一成 24k 单声道 48kbps + `loudnorm=I=-16:TP=-1.5:LRA=11`，**片段之间插 0.45 秒停顿**拼成模块 mp3，**模块之间插 1.5 秒停顿**拼成 `assets/audio/dayNN/all.mp3`，量时长、写 `days[N].audio`（含 `gap`）。对 7 个模块 mp3 和 `all.mp3` 跑 `lark-cli drive +html-image-upload --file x.mp3 --format json` 取 `data.url`，存成 `{id: url, "all": 整日url}` 的 `urls.json` → `python3 make_audio.py urls book.json N urls.json`。
 5. **重建发布**：`build_handbook.py` 会自动把 `days[*].audio` 内嵌成 `window.AUDIO`（整日 url、各模块起始秒——已把模块间停顿算进去）并渲染入口、驾驶浮层，不用改模板。
 
 ### 音色选择：两种声音各管一段
@@ -150,11 +160,11 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 
 ### 需知
 
-- `days[N].audio` = `{voice, gap, gap_clip, file, dur, url, modules:[{id, kind, title, dur, file, url, start, engines}]}`；顶层 `url` 是整日单文件（自动连播的关键），`modules[].url` 是各模块单文件；`gap` 是模块间停顿秒数，`build_handbook.py` 算各模块起始秒时会把前面的停顿累加进去，改停顿长度后要重新 `assemble`；所有 `url` 必须是 `lark-cli drive +html-image-upload` 的稳定地址（页面只认外链 URL，不要写本地相对路径，也不要 base64）。
+- `book.json` 顶层 `voice` 是全书音色配置（见上）；`days[N].audio` = `{voice, gap, gap_clip, file, dur, url, modules:[{id, kind, title, dur, file, url, start, engines}]}`，其中 `audio.voice` 只是展示名。顶层 `url` 是整日单文件（自动连播的关键），`modules[].url` 是各模块单文件；`gap` 是模块间停顿秒数（默认 1.5 秒，`make_audio.py` 的 `GAP_MODULE`），`gap_clip` 是段间停顿（默认 0.45 秒，`GAP_CLIP`）；`build_handbook.py` 算各模块起始秒时会把前面的停顿累加进去，改停顿长度后要重新 `assemble`；所有 `url` 必须是 `lark-cli drive +html-image-upload` 的稳定地址（页面只认外链 URL，不要写本地相对路径，也不要 base64）。
 - **不要用「一段播完再给 `<audio>` 换 `src` 并 `play()`」的方式连播**：`ended` 回调不是用户手势，移动端内置浏览器会拦下 `play()`，表现为每段读完就停。整日单文件 + 同一元素内 seek 才稳。
 - 断点书签 `<key>-listen`（含模块序号、段内秒数、整日绝对秒数）与待问清单 `<key>-lpend` 都在浏览器 `localStorage`：换设备或清缓存就没了，所以待问清单要在退出时复制走。
 - 体积：48kbps 单声道约 0.36 MB/分钟；28 天 × 12 分钟 ≈ 120 MB 托管。
-- 实测：晓晓 `rate=-8%/pitch=-4Hz` 约 4.6 字/秒、F0≈217 Hz；第 1 天 7 个模块 3180 字合计 12.0 分钟 / 4.2 MB；混合版（原文 14 段文生 + 其余 TTS）12.6 分钟 / 4.3 MB。
+- 实测：晓晓 `rate=-8%/pitch=-4Hz` 约 4.6 字/秒、F0≈217 Hz；第 1 天 7 个模块 3180 字合计 12.0 分钟 / 4.2 MB。
 
 ## 换一本书时的检查表
 
@@ -166,8 +176,8 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 - [ ] `check_handbook.py` 跑过且 PASS 了吗？告警逐条核对了吗？
 - [ ] 有写死的天数／篇数／列宽吗？（日程标题用 `len(sched)`、篇数用 `len(units)`、天号列 `flex:0 0 auto`）
 - [ ] 推送任务建了吗？第 N 天与日期对得上吗？
-- [ ] 要做听书模式吗？音色让用户听过样音了吗？`make_audio.py assemble` 拼了整日单文件并上传了吗（否则一段读完会停）？`days[N].audio` 的 url 都是 `lark-cli drive +html-image-upload` 的稳定地址且手机上能自动连播吗？
-
+- [ ] 模块之间原文不重叠吗？（同一自然段没被两个模块引用；导语/骨架/回顾/想一下没照抄原文，也没重复原文里马上要念到的统计数字或名单）
+- [ ] 要做听书模式吗？新书音色让用户听过样音了吗、选定结果写进 `book.json` 的 `voice` 了吗？`make_audio.py assemble` 拼了整日单文件并上传了吗（否则一段读完会停）？`days[N].audio` 的 url 都是 `lark-cli drive +html-image-upload` 的稳定地址且手机上能自动连播吗？
 ## 已知缺口（v2.3 待补，来自《中国的一日》第 6 轮评审的反例测试）
 
 现有 `check_handbook.py` 能抓长引文改字、阿拉伯数字无落点、虚构篇名；但下面四类抓不到，换书时仍要人工过一遍：
