@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""听书音频流水线：book.json → 每日「模块」→「片段」→ MP3 → 拼接 → 写回 book.json。
+"""听书音频流水线：book.json → 每日「模块」朗读文本 → MP3 清单 → 写回 book.json。
 
 用法：
   python3 make_audio.py plan  book.json 1 -o plan.json      # 拆片段：非原文→TTS，原书自然段→文生精录（一段一片，超长在句末切）
@@ -26,10 +26,6 @@ sys.path.insert(0, str(HERE))
 from build_handbook import load_source  # noqa: E402
 
 CN_D = "零一二三四五六七八九"
-GAP_CLIP = 0.45      # 同一模块内，段与段之间的停顿（秒）
-GAP_MODULE = 0.9     # 模块之间的停顿（秒）
-MAX_GEN_CHARS = 420  # 文生音频单次上限；超出的自然段在一句完整的话结束后切分
-TTS_VOICE = {"voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz"}   # 晓晓 · 夜谈慢速
 
 
 def _zh_int(n: int) -> str:
@@ -102,6 +98,100 @@ def src_text(root: Path, item: dict) -> str:
                 continue
             out.append(p)
     return " ".join(out)
+
+
+def day_modules(book: dict, book_dir: Path, day: int):
+    """返回该天要朗读的模块列表 [{id, kind, title, text}]，顺序与页面一致。"""
+    d = book["days"][str(day)]
+    root = (book_dir / book.get("source_root", ".")).resolve()
+    mods = []
+
+    lead = join_blocks(f"第 {day} 天，{plain(d['title'])}", d.get("lead", ""))
+    mods.append({"id": "lead", "kind": "lead", "title": "今日一句话", "text": lead})
+
+    r = d.get("recall")
+    if r:
+        mods.append({"id": "recall", "kind": "recall", "title": "昨日一问",
+                     "text": join_blocks("昨日一问：" + plain(r["q"]), "答案：" + plain(r["a"]))})
+
+    sk = d.get("skeleton")
+    if sk:
+        pts = " ".join(plain(p) for p in sk.get("points", []))
+        mods.append({"id": "skel", "kind": "skel", "title": "骨架 · " + plain(sk["title"]),
+                     "text": join_blocks(plain(sk["title"]), pts)})
+
+    for i, o in enumerate(d.get("originals", []), 1):
+        mods.append({"id": f"orig{i}", "kind": "orig", "title": f"原文 {i} · {plain(o['title'])}",
+                     "text": join_blocks(plain(o["title"]), plain(o["guide"]), src_text(root, o))})
+
+    for i, m in enumerate(d.get("more", []), 1):
+        title = plain(m["title"]).replace("想多读：", "").strip()
+        if "file" in m:
+            body = src_text(root, m)
+        else:
+            t = m.get("text", "")
+            body = " ".join(t) if isinstance(t, list) else str(t)
+        mods.append({"id": f"more{i}", "kind": "more", "title": "想多读 · " + title,
+                     "text": join_blocks(title, body)})
+
+    if d.get("quiz"):
+        parts = []
+        for i, q in enumerate(d["quiz"], 1):
+            parts.append(f"{i}、{plain(q['q'])} 答案：{plain(q['a'])}")
+        mods.append({"id": "quiz", "kind": "quiz", "title": "自测", "text": " ".join(parts)})
+
+    if d.get("think"):
+        mods.append({"id": "think", "kind": "think", "title": "想一下",
+                     "text": join_blocks(d["think"], d.get("think_note", ""))})
+
+    for m in mods:
+        m["text"] = normalize(m["text"])
+    return mods
+
+
+def cmd_texts(a):
+    book = json.loads(Path(a.book).read_text(encoding="utf-8"))
+    mods = day_modules(book, Path(a.book).resolve().parent, a.day)
+    print(json.dumps(mods, ensure_ascii=False, indent=1))
+
+
+def cmd_norm(a):
+    print(normalize(a.text))
+
+
+def cmd_pack(a):
+    bp = Path(a.book).resolve()
+    book = json.loads(bp.read_text(encoding="utf-8"))
+    mods = day_modules(book, bp.parent, a.day)
+    wav_dir = Path(a.wav_dir).resolve()
+    out_dir = Path(a.out_dir).resolve() if a.out_dir else bp.parent / "assets" / "audio" / f"day{a.day:02d}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    prev = (book["days"][str(a.day)].get("audio") or {})
+    prev_urls = {m["id"]: m.get("url") for m in prev.get("modules", [])}
+    out = []
+    for m in mods:
+        wav = wav_dir / f"{m['id']}.wav"
+        if not wav.exists():
+            raise SystemExit(f"缺音频：{wav}")
+        mp3 = out_dir / f"{m['id']}.mp3"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-ac", "1", "-ar", "24000",
+                        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-b:a", "48k", str(mp3)], check=True)
+        dur = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                             "-of", "csv=p=0", str(mp3)]).decode().strip())
+        out.append({"id": m["id"], "kind": m["kind"], "title": m["title"], "dur": round(dur, 2),
+                    "file": f"assets/audio/day{a.day:02d}/{m['id']}.mp3", "url": prev_urls.get(m["id"], "")})
+    book["days"][str(a.day)]["audio"] = {"voice": a.voice, "modules": out}
+    bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
+    total = sum(m["dur"] for m in out)
+    for m in out:
+        print(f"{m['dur']:7.1f}s  {m['id']:7s}  {m['title']}")
+    print(f"合计 {total/60:.1f} 分钟 → {out_dir}")
+
+
+GAP_CLIP = 0.45      # 同一模块内，段与段之间的停顿（秒）
+GAP_MODULE = 1.5     # 模块之间的停顿（秒）
+MAX_GEN_CHARS = 420  # 文生音频单次上限；超出的自然段在一句完整的话结束后切分
+TTS_VOICE = {"voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz"}   # 晓晓 · 夜谈慢速
 
 
 def src_paras(root: Path, item: dict):
@@ -181,77 +271,40 @@ def day_clips(book: dict, book_dir: Path, day: int):
     return mods
 
 
-def day_modules(book: dict, book_dir: Path, day: int):
-    """返回该天要朗读的模块列表 [{id, kind, title, text}]（整模块一段文本，旧流程 / 备用）。"""
-    d = book["days"][str(day)]
-    root = (book_dir / book.get("source_root", ".")).resolve()
-    mods = []
-
-    lead = join_blocks(f"第 {day} 天，{plain(d['title'])}", d.get("lead", ""))
-    mods.append({"id": "lead", "kind": "lead", "title": "今日一句话", "text": lead})
-
-    r = d.get("recall")
-    if r:
-        mods.append({"id": "recall", "kind": "recall", "title": "昨日一问",
-                     "text": join_blocks("昨日一问：" + plain(r["q"]), "答案：" + plain(r["a"]))})
-
-    sk = d.get("skeleton")
-    if sk:
-        pts = " ".join(plain(p) for p in sk.get("points", []))
-        mods.append({"id": "skel", "kind": "skel", "title": "骨架 · " + plain(sk["title"]),
-                     "text": join_blocks(plain(sk["title"]), pts)})
-
-    for i, o in enumerate(d.get("originals", []), 1):
-        mods.append({"id": f"orig{i}", "kind": "orig", "title": f"原文 {i} · {plain(o['title'])}",
-                     "text": join_blocks(plain(o["title"]), plain(o["guide"]), src_text(root, o))})
-
-    for i, m in enumerate(d.get("more", []), 1):
-        title = plain(m["title"]).replace("想多读：", "").strip()
-        if "file" in m:
-            body = src_text(root, m)
-        else:
-            t = m.get("text", "")
-            body = " ".join(t) if isinstance(t, list) else str(t)
-        mods.append({"id": f"more{i}", "kind": "more", "title": "想多读 · " + title,
-                     "text": join_blocks(title, body)})
-
-    if d.get("quiz"):
-        parts = []
-        for i, q in enumerate(d["quiz"], 1):
-            parts.append(f"{i}、{plain(q['q'])} 答案：{plain(q['a'])}")
-        mods.append({"id": "quiz", "kind": "quiz", "title": "自测", "text": " ".join(parts)})
-
-    if d.get("think"):
-        mods.append({"id": "think", "kind": "think", "title": "想一下",
-                     "text": join_blocks(d["think"], d.get("think_note", ""))})
-
-    for m in mods:
-        m["text"] = normalize(m["text"])
-    return mods
-
-
-def cmd_texts(a):
-    book = json.loads(Path(a.book).read_text(encoding="utf-8"))
-    mods = day_modules(book, Path(a.book).resolve().parent, a.day)
-    print(json.dumps(mods, ensure_ascii=False, indent=1))
-
-
-def cmd_norm(a):
-    print(normalize(a.text))
-
-
 def cmd_plan(a):
     """输出片段清单 plan.json；TTS 与文生音频都按它生成，最后 assemble 按它拼接。"""
     bp = Path(a.book).resolve()
     book = json.loads(bp.read_text(encoding="utf-8"))
     mods = day_clips(book, bp.parent, a.day)
-    plan = {"day": a.day, "gap_clip": GAP_CLIP, "gap_module": GAP_MODULE, "tts": TTS_VOICE,
-            "voice": a.voice, "modules": mods}
+    # 音色配置：book.json 顶层的 voice 字段记录这本书选定的音色（新书试听选定后写入，全书复用）
+    #   "voice": {"tts": {"voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz", "name": "晓晓 ..."},
+    #             "gen": {"name": "音色 B · 电台夜谈女声", "ref_url": "...", "ref_file": "assets/voice/refB.mp3"}}
+    vc = book.get("voice") if isinstance(book.get("voice"), dict) else {}
+    tts = dict(TTS_VOICE)
+    if isinstance(vc.get("tts"), dict):
+        for k in ("voice", "rate", "pitch"):
+            if vc["tts"].get(k):
+                tts[k] = vc["tts"][k]
+    if a.tts_voice:
+        tts["voice"] = a.tts_voice
+    if a.tts_rate:
+        tts["rate"] = a.tts_rate
+    if a.tts_pitch:
+        tts["pitch"] = a.tts_pitch
+    gen_voice = vc.get("gen") if isinstance(vc.get("gen"), dict) else {}
+    tts_name = (vc.get("tts") or {}).get("name") or ("晓晓" if tts["voice"] == "zh-CN-XiaoxiaoNeural" else tts["voice"])
+    gen_name = f"{gen_voice['name']}(原文)" if gen_voice.get("name") else "文生精录(原文)"
+    label = a.voice or f"{tts_name}(非原文) + {gen_name}"
+    plan = {"day": a.day, "gap_clip": GAP_CLIP, "gap_module": GAP_MODULE, "tts": tts,
+            "gen_voice": gen_voice, "voice": label, "modules": mods}
     Path(a.out).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
     for m in mods:
         n_t = sum(1 for c in m["clips"] if c["engine"] == "tts")
         n_g = len(m["clips"]) - n_t
         print(f"{m['id']:7s} TTS {n_t} 片  文生 {n_g} 片  {sum(len(c['text']) for c in m['clips'])} 字")
+    print("TTS:", tts)
+    if gen_voice:
+        print("文生参考音色:", gen_voice.get("name"), gen_voice.get("ref_url") or gen_voice.get("ref_file") or "")
     print("→", a.out)
 
 
@@ -282,7 +335,7 @@ def cmd_tts(a):
                         await edge_tts.Communicate(c["text"], v["voice"], rate=v["rate"], pitch=v["pitch"]).save(
                             str(out_dir / f"{c['id']}.mp3"))
                         return
-                    except Exception:  # noqa: BLE001
+                    except Exception as e:  # noqa: BLE001
                         if attempt == 3:
                             raise
                         await asyncio.sleep(1.5 * (attempt + 1))
@@ -305,7 +358,7 @@ def cmd_downgrade(a):
     p.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
     if not hit:
         raise SystemExit("没有找到可降级的文生片段")
-    a.with_missing = False
+    a.with_missing, a.ids = False, a.ids
     cmd_tts(a)
 
 
@@ -377,34 +430,6 @@ def cmd_assemble(a):
     cmd_join(a)
 
 
-def cmd_pack(a):
-    bp = Path(a.book).resolve()
-    book = json.loads(bp.read_text(encoding="utf-8"))
-    mods = day_modules(book, bp.parent, a.day)
-    wav_dir = Path(a.wav_dir).resolve()
-    out_dir = Path(a.out_dir).resolve() if a.out_dir else bp.parent / "assets" / "audio" / f"day{a.day:02d}"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    prev = (book["days"][str(a.day)].get("audio") or {})
-    prev_urls = {m["id"]: m.get("url") for m in prev.get("modules", [])}
-    out = []
-    for m in mods:
-        wav = wav_dir / f"{m['id']}.wav"
-        if not wav.exists():
-            raise SystemExit(f"缺音频：{wav}")
-        mp3 = out_dir / f"{m['id']}.mp3"
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-ac", "1", "-ar", "24000",
-                        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-b:a", "48k", str(mp3)], check=True)
-        dur = _dur(mp3)
-        out.append({"id": m["id"], "kind": m["kind"], "title": m["title"], "dur": round(dur, 2),
-                    "file": f"assets/audio/day{a.day:02d}/{m['id']}.mp3", "url": prev_urls.get(m["id"], "")})
-    book["days"][str(a.day)]["audio"] = {"voice": a.voice, "modules": out}
-    bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
-    total = sum(m["dur"] for m in out)
-    for m in out:
-        print(f"{m['dur']:7.1f}s  {m['id']:7s}  {m['title']}")
-    print(f"合计 {total/60:.1f} 分钟 → {out_dir}")
-
-
 def cmd_join(a):
     """把某天各模块 mp3 按顺序拼成一个整日文件，模块之间插 GAP 秒静音；写 days[N].audio.{file,url,dur}。"""
     bp = Path(a.book).resolve()
@@ -458,7 +483,11 @@ def main():
     j.set_defaults(fn=cmd_join)
     pl = sub.add_parser("plan", help="拆片段：非原文 TTS、原书自然段文生精录")
     pl.add_argument("book"); pl.add_argument("day", type=int); pl.add_argument("-o", "--out", required=True)
-    pl.add_argument("--voice", default="晓晓(非原文) + 文生精录(原文)"); pl.set_defaults(fn=cmd_plan)
+    pl.add_argument("--voice", default="", help="days[N].audio.voice 的展示名；省略时按 book.json voice 生成")
+    pl.add_argument("--tts-voice", default="", help="非原文 TTS 音色（默认取 book.json voice.tts，缺省 zh-CN-XiaoxiaoNeural）")
+    pl.add_argument("--tts-rate", default="", help="语速，如 --tts-rate=-8%%（默认取 book.json voice.tts）")
+    pl.add_argument("--tts-pitch", default="", help="音高，如 --tts-pitch=-4Hz（默认取 book.json voice.tts）")
+    pl.set_defaults(fn=cmd_plan)
     ts = sub.add_parser("tts", help="用 edge-tts 生成 TTS 片段")
     ts.add_argument("plan"); ts.add_argument("--out-dir", required=True); ts.add_argument("--ids", nargs="*")
     ts.add_argument("--with-missing", action="store_true", help="顺带生成缺文件的文生片段（降级用）")
