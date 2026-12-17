@@ -12,8 +12,8 @@
   5. 同一天内没有重复配图；不同天不共用配图
   6. 标题里的数字与正文条目数一致（如「读六条」需 6 条原文）
   7. 骨架要点数量 3–4 条；字数上限提示
-  8. 引号引文必须能在当日原文逐字找到；骨架里的数字与《篇名》必须有当日落点
-  9. 输出全书数字清单，便于逐条回查出处
+  8. 输出全书数字清单，便于逐条回查出处
+  9. 模块间原文不重叠：同一自然段不得被两个模块引用；导语/骨架/回顾/想一下不得连续 ≥10 字照抄当日原文
 """
 import json
 import re
@@ -192,6 +192,45 @@ def main():
                 if name in dtext or name in own:
                     continue
                 fails.append(f"{tag} 骨架提到的《{name}》当日读不到")
+
+            # 模块间原文不重叠：① 同一自然段不得被两个模块引用；② 导语/骨架/回顾/想一下不得照抄当日原文（连续 ≥10 字）
+            units = [(f"原文{i}", u) for i, u in enumerate(origs, 1)] + \
+                    [(f"想多读{i}", u) for i, u in enumerate(d.get("more", []), 1)]
+            seen_para = {}
+            for utag, u in units:
+                if "file" not in u:
+                    continue
+                ps = paras(root, u["file"])
+                uskip = {int(x) for x in u.get("skip", [])}
+                for a, b in u["ranges"]:
+                    for i in range(int(a), min(int(b), len(ps)) + 1):
+                        if i in uskip or ps[i - 1].strip("|｜ ") == "":
+                            continue
+                        pk = (u["file"], i)
+                        if pk in seen_para and seen_para[pk] != utag:
+                            fails.append(f"{tag} {utag} 与 {seen_para[pk]} 引用了同一段原文：{u['file']} 第{i}段（不同模块间原文不得重叠）")
+                        else:
+                            seen_para[pk] = utag
+            dz = re.sub(r"\s+", "", dtext)
+            rc = d.get("recall") or {}
+            scan = [("导语", d.get("lead", "")),
+                    ("回顾", (str(rc.get("q", "")) + str(rc.get("a", ""))) if isinstance(rc, dict) else str(rc)),
+                    ("想一下", str(d.get("think", "")) + str(d.get("think_note", "")))]
+            scan += [(f"骨架{i}", p) for i, p in enumerate(pts, 1)]
+            for nm, txt in scan:
+                tz = re.sub(r"\s+", "", txt or "")
+                hits, i, L = [], 0, 10
+                while i <= len(tz) - L:
+                    if tz[i:i + L] in dz:
+                        j = i + L
+                        while j < len(tz) and tz[i:j + 1] in dz:
+                            j += 1
+                        hits.append(tz[i:j]); i = j
+                    else:
+                        i += 1
+                if hits:
+                    top = "；".join(h[:24] for h in sorted(hits, key=len, reverse=True)[:3])
+                    fails.append(f"{tag} {nm}照抄当日原文 {len(hits)} 处（不同模块间原文不得重叠）：{top}")
 
         # 数字清单
         for txt in [d.get("lead", ""), " ".join(pts)] + [u.get("guide", "") for u in origs]:
