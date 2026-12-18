@@ -25,6 +25,9 @@
 
 - `ranges` 的数字是**正文自然段序号**（从 1 起，不含标题行和引言行）；上限写 99 表示到文末。
 - 未写进 `days` 的天数会显示“内容制作中”，先补齐再到推送日。
+- 顶层 `voice`：`{tts:{name,voice,rate,pitch}, gen:{name,ref_url,ref_file}, host:{name,ref_url,ref_file}}`。`gen` 念原文，`host` 念非原文（同人不同质感），`tts` 仅降级/应急；音频片段按 `hash=sha1(ref_url+"\\n"+归一化文本)[:12]` 存 `audio_cache/<hash>.wav`，跨天复用。
+- `days[N].audio`：`{voice, gap:1.5, gap_clip:0.45, file, dur, url, modules:[{id,kind,title,dur,file,url,start,engines}]}`；`url` 必须是 `lark-cli drive +html-image-upload` 稳定地址。
+- `plan.json / prompts.json / urls.json / audio_cache/` 都是当前书项目的工作区文件，不放进技能目录。
 
 ## 设计规则（v1）
 

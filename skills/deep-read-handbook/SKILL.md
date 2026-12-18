@@ -127,60 +127,52 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 - **🎙 记一句 / 问一下**：点一下暂停并弹输入框（手机语音输入法说一句），「存下，继续听」把问题连同「第几天 · 哪个模块 · 第几秒」存进待问清单并自动续播；可连记多条。
 - **退出并复制**：把待问清单拼成 `# 听书提问` 的 Markdown 列表写进剪贴板并清空清单，显示「已复制 N 条，去豆包粘贴发送」和「返回豆包」大按钮（`window.close()` 被拦时退回 `history.back()`）。豆包回答后，再点当天入口（文案已变成「▶ 继续听书 · 模块 · 分:秒」）就从断点接着读。
 
-### 音频怎么来：定音色 → 拆片段 → TTS + 文生精录 → 拼接上传
+### 音频怎么来：定音色 → 拆片段 → 全量文生（双音色）→ 缓存拼接上传
 
-`scripts/make_audio.py` 管「拆片段 / TTS / 转码拼接 / 写回 book.json」；原书原文的文生精录由 Agent 用 `audio_to_audio_plus`（参考音色）并行完成。
+`scripts/make_audio.py` 管「拆片段 / 列待生成清单 / 下载缓存 / 转码拼接 / 写回 book.json」；**所有片段的朗读都由 Agent 用 `audio_to_audio_plus`（参考音色）并行生成**，edge TTS 只在审核拦截降级/应急时用。
 
-**目录归属**：`book.json`、`plan.json`、`clips/`、`assets/audio/`、`assets/voice/` 都是**当前这本书的项目工作区文件**，放书的项目目录（`book.json` 在项目根），不要放进本技能目录；技能目录只放 `SKILL.md`、`scripts/`、`assets/`（页面模板）、`references/`。
+**目录归属**：`book.json`、`plan.json`、`prompts.json`、`urls.json`、`audio_cache/`、`clips/`、`assets/audio/`、`assets/voice/` 都是**当前这本书的项目工作区文件**，放书的项目目录（`book.json` 在项目根），不要放进本技能目录；技能目录只放 `SKILL.md`、`scripts/`、`assets/`（页面模板）、`references/`。
 
-1. **定音色（一本新书做一次，结果写进 `book.json`）**：先读第 1 天「今日一句话」，按这本书的内容与情感挑 5–6 个候选（TTS 与文生参考音色都可混入）生成样音让用户挑，每个附一句设定说明。选定后写入 `book.json` 顶层 `voice`，全书复用：
+1. **定音色（一本新书做一次，结果写进 `book.json`）**：先读第 1 天「今日一句话」，按这本书的内容与情感挑 5–6 个候选文生参考音色生成样音让用户挑，每个附一句设定说明。选定后写入 `book.json` 顶层 `voice`，全书复用：
    ```json
    "voice": {
      "tts": {"name": "晓晓 · 夜谈慢速", "voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz"},
-     "gen": {"name": "音色 B · 电台夜谈女声", "ref_url": "https://…稳定地址", "ref_file": "assets/voice/refB.mp3"}
+     "gen": {"name": "音色 B · 电台夜谈女声", "ref_url": "https://…稳定地址", "ref_file": "assets/voice/refB.mp3"},
+     "host": {"name": "音色 B+ · 夜谈主持女声", "ref_url": "https://…稳定地址", "ref_file": "assets/voice/refHost.mp3"}
    }
    ```
-   默认搭配：**非原文用固定音色 TTS**（晓晓 02：`zh-CN-XiaoxiaoNeural` + `rate=-8%` + `pitch=-4Hz`，像主持人）；**原文用文生音频精录**（`audio_to_audio_plus`，参考音色 = `voice.gen.ref_url`，像朗读者，有随内容的轻重缓急）。参考音色音频存项目目录 `assets/voice/`，用 `lark-cli drive +html-image-upload` 换稳定 URL 填 `ref_url`。`plan` 会自动读取 `voice`；临时换音色用 `--tts-voice/--tts-rate/--tts-pitch`（如 `--tts-rate=-10%`），不用改代码。
-2. **拆片段**：`python3 make_audio.py plan book.json N -o plan.json` → 每天 7 个模块，每个模块再拆成「片段」：导语、骨架、原文的读前一句、自测、想一下都是 `tts` 片段；**原书自然段一段一个 `gen` 片段**（一段完整的话给模型，朗读才连贯）；单段超过 420 字时只在一句完整的话结束后切分。数字已中文归一化（34.9%→百分之三十四点九、1936 年→一九三六年、4–5%→百分之四到五），原文文字本身不动。
-3. **生成**：
-   - TTS：`python3 make_audio.py tts plan.json --out-dir DIR` → `DIR/<片段>.mp3`，几秒完成。
-   - 文生精录：把每个 `gen` 片段并行调 `audio_to_audio_plus`（prompt：「参考 @音频1 的音色、语气和语速……逐字朗读下面这段中文，纯人声」+ 片段原文）。**同一个 block 里一次发 8 个是稳定上限**（10 个以上易报「任务已过期」），15 个片段两轮发完。拿到工具返回的 URL 写成 `{片段id: url}` 的 JSON → `python3 make_audio.py fetch urls.json --clip-dir DIR` 并行下载成 `DIR/<片段>.wav`（8 线程，缺的会重试，重复跑自动跳过已有文件）。每片 1–3 分钟，一次一片不要合并。**同一片段连续两次因审核被拦 → 降级为 TTS**：`python3 make_audio.py downgrade plan.json --out-dir DIR <片段id>`，不改原文去迁就审核。
-   - 拆片段时为提速做的两件事（已在 `plan` 里自动做）：短于 60 字的自然段（多为对话行）与相邻段合并，减少调用次数且朗读更连贯；`* * *` 分隔符行、`[1]` 脚注段只用于页面显示，不送朗读，正文里的脚注序号 `[1]` 也会去掉再读。
-4. **拼接 + 上传**：`python3 make_audio.py assemble plan.json --book book.json N --clip-dir DIR`（`assemble` 不接受 day 参数，天号从 plan 读）把每个片段并行转码统一成 24k 单声道 48kbps + `loudnorm=I=-16:TP=-1.5:LRA=11`，**片段之间插 0.45 秒停顿**拼成模块 mp3，**模块之间插 1.5 秒停顿**拼成 `assets/audio/dayNN/all.mp3`，量时长、写 `days[N].audio`（含 `gap`）。然后一条命令上传并写回：`python3 make_audio.py upload --book book.json N`（4 线程并行跑 `lark-cli drive +html-image-upload`，把 7 个模块和整日 `all.mp3` 的 URL 写进 `days[N].audio`；失败会重试，约 3 秒）。
-5. **重建发布**：`build_handbook.py` 会自动把 `days[*].audio` 内嵌成 `window.AUDIO`（整日 url、各模块起始秒——已把模块间停顿算进去）并渲染入口、驾驶浮层，不用改模板。
+   默认搭配：**原文用 `voice.gen`**（像朗读者），**非原文（导语、昨日一问、骨架、读前一句、想多读标题、自测、总结与解读、想一下）用 `voice.host`**——同一个人的声音，但稍年轻、音调略高、更清亮，听得出在“讲解”而不是“念原文”。参考音色音频存项目目录 `assets/voice/`，用 `lark-cli drive +html-image-upload` 换稳定 URL 填 `ref_url`。`tts` 仅作降级/应急（`plan --tts` 可整体退回旧流程）。
+2. **拆片段**：`python3 make_audio.py plan book.json N -o plan.json [--legacy-gen]` → 每天一个模块序列，每个模块拆成片段；每个片段带 `role`（`orig` 原文 / `host` 非原文）与内容哈希 `hash = sha1(ref_url + "\n" + 归一化文本)[:12]`（同一段文字跨天/跨模块自动复用同一份音频）。原文一段（或短段合并后）一个片段，单段超过 420 字只在一句完整的话结束后切分；数字中文归一化，原文文字不动；`join_blocks` 在标题/引号结尾处自动补句号，保证念出来不连读。
+3. **列待生成清单**：`python3 make_audio.py todo plan.json --cache audio_cache --out prompts.json` → 列出缓存未命中的片段（id / hash / role / chars / ref_url / 完整 prompt）。**先查缓存再生成**，已经有的片段（哪怕只在别的天用过）不再调用。
+4. **全量文生**：按 `prompts.json` 逐片并行调 `audio_to_audio_plus`（参数：`audio_reference_url_list=[该片 ref_url]`，prompt 直接抄 prompts.json 里的完整提示词，内含 `@音频1`；原文与主持两套提示词模板已按 role 写好）。**同一个 block 一次发 8 个是稳定上限**（≥10 易报「任务已过期」），发完一轮立刻收 URL、下一轮继续。拿到 URL 汇总成 `{hash: url}` 写进一个总文件 `urls.json`（跨天共用，随时增量追加）→ `python3 make_audio.py fetch urls.json --cache audio_cache` 8 线程并行下载到 `audio_cache/<hash>.wav`（跳过已有；返回的 aka.doubaocdn.com 链接需跟随 302）。
+   - **审核降级**：同一片段连续两次被内容审核拦截 → `plan.json` 里把该片段 `engine` 改为 `"tts"`，用 `python3 make_audio.py tts plan.json --out-dir DIR --with-missing` 生成（或沿用 `clips/<id>.mp3`），**不改原文去迁就审核**；assemble 时传 `--clip-dir DIR` 即可自动回退。
+   - **迁移旧片段**：老项目原有 `clips/<id>.wav` 可用 `python3 make_audio.py seed plan.json --clip-dir DIR --cache audio_cache` 灌进内容缓存，不用重录。
+5. **拼接 + 上传**：`python3 make_audio.py assemble plan.json --book book.json --cache audio_cache --clip-dir DIR`（天号从 plan 读）把各片段并行转码成 24k 单声道 48kbps + `loudnorm=I=-16:TP=-1.5:LRA=11`，**片段间 0.45 秒、模块间 1.5 秒静音**，生成模块 mp3 与 `assets/audio/dayNN/all.mp3`，写 `days[N].audio`。然后 `python3 make_audio.py upload --book book.json N` 4 线程上传并写回所有 URL。
+6. **重建发布**：`build_handbook.py` 会自动把 `days[*].audio` 内嵌成 `window.AUDIO`（整日 url、各模块起始秒——已算入停顿）并渲染入口/驾驶浮层。
 
-### 音色选择：两种声音各管一段
+### 音色与引擎
 
-| | 固定音色 TTS（edge-tts 晓晓） | 文生音频精录（`audio_to_audio_plus` 参考音色） |
-|---|---|---|
-| 用在 | 导语、骨架、读前一句、自测、想一下 | 原书原文 |
-| 长文本 | 一次整篇，1000 字约 6 秒 | 一次一个自然段（≤500 字），每段 1–3 分钟，可并行 |
-| 稳定性 | 同一音色、可复现、免费 | 同一参考音色下略有漂移（F0 205–220Hz），按次计费 |
-| 情感演绎 | 只有标点与句式带来的自然起伏，不能指定情绪风格 | 随内容有轻重缓急的演绎 |
-| 审核 | 不会被拦 | 会随机整段拦截，拆句重试两次仍失败就降级 TTS |
+| | 文生·原文（`voice.gen`） | 文生·非原文（`voice.host`） | 固定 TTS（仅降级/应急） |
+|---|---|---|---|
+| 用在 | 原书原文自然段 | 导语、昨日一问、骨架、读前一句、想多读标题、自测、总结与解读、想一下 | 被审核拦截两次的片段 |
+| 听感 | 电台夜谈女声，随内容有轻重缓急 | 同一人稍年轻清亮、主持人口吻 | 晓晓 02，偏平 |
+| 生成 | 一次一段（≤420 字），约 30–90 秒 | 同左，短标题几秒 | 整篇几秒 |
 
-只想要一种声音、不想等生成时，可以全部走 TTS（`plan` 后把 `gen` 片段全部 `downgrade`）；想更快听完整本书时，优先保证原文精录、其余 TTS。
+### 效率与资源利用（2026-12-18 八天全量文生实测）
 
-### 一天要花多久（第 8 天实测，2026-12-17）
-
-全流程（写内容 → 两项自检 → 配图 → plan + TTS → 文生两轮 → 并行下载 → 并行转码拼接 → 并行上传 → 重建 → 部署确认）**6 分 35 秒**；其中 15 个文生片段两轮调用是主耗时（约 3 分 20 秒），写内容约 1 分钟，脚本部分合计约 25 秒。作为对比，第 4–6 天只「文生 + 逐个 curl 下载」就要约 14 分钟。
-
-提速来自四件事，按收益排序：
-1. **文生并发 8、一轮发完一批**：之前每次 5 个、逐个 `curl` 下载，片段多时要 4–5 轮。
-2. **`fetch` 并行下载**（8 线程）替代逐个 `curl`：14 个 wav 约 17 秒。
-3. **`assemble` 并行转码 + `upload` 并行上传**：拼接约 11 秒，上传约 3 秒。
-4. **短段合并 + 不读分隔符/脚注**：第 8 天 15 个文生片段（第 5 天是 21 个、第 6 天 23 个）。
-
-还能再压的只有两处：写导读文字（约占 1 分钟，靠照 `plain-chinese-briefing` 一次写对，不返工）和文生模型本身的 1–3 分钟延迟（不能缩短，只能早发、并发发）。
+- **全量文生一次性重做 8 天**：缓存已有 150 段旧原文 wav；`todo` 后共 75 片待生成（70 片新主持 + 5 片原文重试）。10 轮并行调用（每轮 8 个，约 1–2 分钟/轮）全部返回；70 片成功、5 片连续两次被审核拦截后降级 TTS（第 3 天 `orig1_03` `orig3_02`、第 5 天 `orig2_02`、第 7 天 `recall_00`、第 8 天 `orig2_03`）。下载/转码/拼接/上传 8 天合计约 1–2 分钟。
+- **内容寻址缓存**：片段按 `hash` 存 `audio_cache/<hash>.wav`，文字没改就永久命中，重跑某天/某模块只生成差异片段；改文案后旧缓存还在，回滚也不重复花钱。
+- **字数与时长的关系**：全量文生后 8 天总时长 113.9 分钟（旧 TTS 混合版 119.0 分钟），每天节省 0–8%；主持音色约 4.2–5.3 字/秒，比晓晓慢速略快，更适合连续听。
+- **并发与分批**：单 block 8 个是稳定上限；`fetch` 8 线程、`assemble` 8 线程转码、`upload` 4 线程。
+- **仍不可省的时间**：文生模型单次 0.5–2 分钟延迟（只能早发、并发），写导读文字约 1 分钟。
 
 ### 需知
 
-- `days[N].insight` 是「总结与解读」模块（`{title, paras[], take}`），页面渲染在「想一下」之前，音频里是一个 TTS 模块（id `insight`，排在 `think` 前）；`make_audio.py plan` 会自动生成它的片段，重做音频时重新 `plan → tts → assemble → upload` 即可。
-- `book.json` 顶层 `voice` 是全书音色配置（见上）；`days[N].audio` = `{voice, gap, gap_clip, file, dur, url, modules:[{id, kind, title, dur, file, url, start, engines}]}`，其中 `audio.voice` 只是展示名。顶层 `url` 是整日单文件（自动连播的关键），`modules[].url` 是各模块单文件；`gap` 是模块间停顿秒数（默认 1.5 秒，`make_audio.py` 的 `GAP_MODULE`），`gap_clip` 是段间停顿（默认 0.45 秒，`GAP_CLIP`）；`build_handbook.py` 算各模块起始秒时会把前面的停顿累加进去，改停顿长度后要重新 `assemble`；所有 `url` 必须是 `lark-cli drive +html-image-upload` 的稳定地址（页面只认外链 URL，不要写本地相对路径，也不要 base64）。
-- **不要用「一段播完再给 `<audio>` 换 `src` 并 `play()`」的方式连播**：`ended` 回调不是用户手势，移动端内置浏览器会拦下 `play()`，表现为每段读完就停。整日单文件 + 同一元素内 seek 才稳。
-- 断点书签 `<key>-listen`（含模块序号、段内秒数、整日绝对秒数）与待问清单 `<key>-lpend` 都在浏览器 `localStorage`：换设备或清缓存就没了，所以待问清单要在退出时复制走。
-- 体积：48kbps 单声道约 0.36 MB/分钟；28 天 × 12 分钟 ≈ 120 MB 托管。
-- 实测：晓晓 `rate=-8%/pitch=-4Hz` 约 4.6 字/秒、F0≈217 Hz；第 1 天 7 个模块 3180 字合计 12.0 分钟 / 4.2 MB。
+- `days[N].insight` 是「总结与解读」模块（`{title, paras[], take}`），页面在「想一下」之前，音频里是 `host` 角色模块（id `insight`）；`plan` 自动生成片段，重做时走 `plan → todo → 文生 → fetch → assemble → upload`。
+- `days[N].audio` = `{voice, gap, gap_clip, file, dur, url, modules:[{id, kind, title, dur, file, url, start, engines}]}`；`audio.voice` 只是展示名。`gap` 模块间 1.5 秒（`GAP_MODULE`），`gap_clip` 段间 0.45 秒（`GAP_CLIP`）；改停顿后要重新 `assemble`。所有 `url` 必须是 `lark-cli drive +html-image-upload` 的稳定地址（页面只认外链 URL）。
+- **不要用「一段播完再给 `<audio>` 换 `src` 并 `play()`」的方式连播**：移动端会拦下非手势 `play()`。整日单文件 + 同一元素内 seek 才稳。
+- 断点书签 `<key>-listen` 与待问清单 `<key>-lpend` 都在浏览器 `localStorage`，换设备/清缓存会丢，待问清单要在退出时复制走。
+- 体积：48kbps 单声道约 0.36 MB/分钟；本手册 8 天约 41 MB，28 天约 140 MB。
 
 ## 换一本书时的检查表
 
