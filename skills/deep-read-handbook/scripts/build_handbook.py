@@ -103,7 +103,7 @@ def render_day(d, root, sched, next_day):
     if d.get("recall"):
         r = d["recall"]
         rec = mod(day, f"d{day}-recall", "昨日一问", "昨日一问", "先想 20 秒再展开",
-                  f'<div class="think recall"><p>{inline(r["q"])}</p><details class="ans"><summary>看昨天怎么说的</summary><div class="dbody"><p>{inline(r["a"])}</p></div></details></div>')
+                  f'<div class="think recall"><p>{inline(r["q"])}</p><details class="ans"><summary>看我怎么答</summary><div class="dbody"><p>{inline(r["a"])}</p></div></details></div>')
     # 图片
     img = ""
     if d.get("image"):
@@ -115,6 +115,13 @@ def render_day(d, root, sched, next_day):
         total = sum(float(m.get("dur", 0)) for m in amods)
         listen = (f'<div class="listen-row"><button class="listen-cta" data-day="{day}">🎧 听书模式'
                   f'<small>{len(amods)} 段 · 约 {max(1, round(total / 60))} 分钟</small></button></div>')
+    ins = ""
+    if d.get("insight"):
+        it = d["insight"]
+        ps = "".join(f"<p>{inline(x)}</p>" for x in it.get("paras", []))
+        tk = f'<div class="think"><p><b>一句带走：</b>{inline(it["take"])}</p></div>' if it.get("take") else ""
+        ins = mod(day, f"d{day}-insight", "总结与解读", "总结与解读", "读完再看",
+                  f'<h2>{inline(it.get("title", ""))}</h2>{ps}{tk}')
     think = ""
     if d.get("think"):
         think = mod(day, f"d{day}-think", "想一下", "想一下", "不用写答案",
@@ -150,6 +157,7 @@ def render_day(d, root, sched, next_day):
   {mod(day, f"d{day}-orig", "原文", "6 分钟", f"原文 · {len(units)} 篇", f'<h2>{inline(d.get("orig_title","读原文"))}</h2>{body}', extra_cls="orig-mod", no_fb=True) if body else ""}
   {mod(day, f"d{day}-more", "想多读", "想多读", "可跳过", more) if more else ""}
   {quiz}
+  {ins}
   {think}
   <div class="done-row"><button class="done">标记今天已读完</button><div class="note" id="note-{day}"></div></div>
   <div class="pager">{prev or "<span></span>"}{nxt}</div>
