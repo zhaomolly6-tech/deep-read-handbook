@@ -20,16 +20,18 @@ BANNED = ["重演", "底噪", "自供", "末端", "最硬", "拿走方式", "一
           "摊派", "钟点", "两套时钟", "执行末梢", "下行链", "空转"]
 
 # 键名 → 字数上限（匹配时忽略复数 s，如 points → point）
-DEFAULT_BUDGET = {"title": 24, "sub": 70, "lead": 120, "think": 110, "guide": 60, "point": 70, "a": 80}
+DEFAULT_BUDGET = {"title": 24, "sub": 70, "lead": 120, "think": 110, "guide": 60, "point": 70, "a": 180,
+                  "para": 210, "take": 110}
 
 SKIP_KEYS = {"id", "file", "image", "url", "key", "name", "voice", "unit", "kicker", "tags", "day", "caption",
              "image_alt", "label", "short", "source_root", "footer", "title_"}
 
-SKIP_DICTS = {"audio", "voice"}   # 整个子树不扫
-
 
 def plain(s: str) -> str:
     return re.sub(r"\*\*|`", "", s).strip()
+
+
+SKIP_DICTS = {"audio", "voice"}   # 整个子树不扫
 
 
 def walk(obj, path, out):
