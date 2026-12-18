@@ -169,7 +169,9 @@ def main():
         if origs:
             dtext = day_text(root, origs + d.get("more", []))
             quoted = []
-            for txt in [d.get("lead", ""), d.get("sub", ""), t, " ".join(pts)] + [u.get("guide", "") for u in origs]:
+            it0 = d.get("insight") or {}
+            itxt = " ".join(it0.get("paras", [])) + " " + str(it0.get("take", ""))
+            for txt in [d.get("lead", ""), d.get("sub", ""), t, " ".join(pts), itxt] + [u.get("guide", "") for u in origs]:
                 quoted += re.findall(r"“([^”]{8,})”", txt)
             stext = sem_text(root, origs + d.get("more", []))
             own = d.get("title", "") + d.get("sub", "") + d.get("lead", "") + t
@@ -215,7 +217,9 @@ def main():
             rc = d.get("recall") or {}
             scan = [("导语", d.get("lead", "")),
                     ("回顾", (str(rc.get("q", "")) + str(rc.get("a", ""))) if isinstance(rc, dict) else str(rc)),
-                    ("想一下", str(d.get("think", "")) + str(d.get("think_note", "")))]
+                    ("想一下", str(d.get("think", "")) + str(d.get("think_note", ""))),
+                    ("解读", itxt)]
+            scan += [("解读标题", str(it0.get("title", "")))]
             scan += [(f"骨架{i}", p) for i, p in enumerate(pts, 1)]
             for nm, txt in scan:
                 tz = re.sub(r"\s+", "", txt or "")
