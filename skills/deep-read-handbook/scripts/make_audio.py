@@ -18,7 +18,8 @@
 页面优先播放整日单文件（模块间自动连播，不受移动端自动播放策略影响）；上一段、下一段按模块跳；
 ±15 秒直接在同一文件内 seek，跨模块自然接续。没有整日 url 时退回逐模块播放。
 """
-import argparse, json, re, subprocess, sys
+import argparse, html, json, os, re, subprocess, sys, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -57,6 +58,8 @@ def zh_num(s: str) -> str:
 
 def normalize(text: str) -> str:
     """把阿拉伯数字改写成读出来的样子：34.9% → 百分之三十四点九；1936 年 → 一九三六年。"""
+    text = html.unescape(text)
+    text = re.sub(r"\[\d+\]", "", text)   # 脚注序号 [1] 不读出来
     text = re.sub(r"(\d+)\s*[–—\-~～]\s*(\d+(?:\.\d+)?)\s*%",
                   lambda m: "百分之" + zh_num(m.group(1)) + "到" + zh_num(m.group(2)), text)
     text = re.sub(r"(\d+(?:\.\d+)?)\s*%", lambda m: "百分之" + zh_num(m.group(1)), text)
@@ -112,7 +115,7 @@ def day_modules(book: dict, book_dir: Path, day: int):
     r = d.get("recall")
     if r:
         mods.append({"id": "recall", "kind": "recall", "title": "昨日一问",
-                     "text": join_blocks("昨日一问：" + plain(r["q"]), "答案：" + plain(r["a"]))})
+                     "text": join_blocks("昨日一问：" + plain(r["q"]), "我的回答：" + plain(r["a"]))})
 
     sk = d.get("skeleton")
     if sk:
@@ -140,6 +143,11 @@ def day_modules(book: dict, book_dir: Path, day: int):
             parts.append(f"{i}、{plain(q['q'])} 答案：{plain(q['a'])}")
         mods.append({"id": "quiz", "kind": "quiz", "title": "自测", "text": " ".join(parts)})
 
+    ins = d.get("insight")
+    if ins:
+        mods.append({"id": "insight", "kind": "insight", "title": "总结与解读 · " + plain(ins.get("title", "")),
+                     "text": join_blocks("总结与解读：" + plain(ins.get("title", "")), " ".join(plain(p) for p in ins.get("paras", [])),
+                                         ("一句带走：" + plain(ins["take"])) if ins.get("take") else "")})
     if d.get("think"):
         mods.append({"id": "think", "kind": "think", "title": "想一下",
                      "text": join_blocks(d["think"], d.get("think_note", ""))})
@@ -191,6 +199,7 @@ def cmd_pack(a):
 GAP_CLIP = 0.45      # 同一模块内，段与段之间的停顿（秒）
 GAP_MODULE = 1.5     # 模块之间的停顿（秒）
 MAX_GEN_CHARS = 420  # 文生音频单次上限；超出的自然段在一句完整的话结束后切分
+MIN_GEN_CHARS = 60   # 短于这个数的自然段（多为对话行）与相邻段合并成一个片段，减少调用、朗读更连贯
 TTS_VOICE = {"voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz"}   # 晓晓 · 夜谈慢速
 
 
@@ -211,7 +220,8 @@ def src_paras(root: Path, item: dict):
 
 def split_sentences(text: str, max_chars: int = MAX_GEN_CHARS):
     """按句切分；一句完整的话结束后才断开。单句超长时才硬切。"""
-    sents = re.findall(r"[^。！？；!?;]*[。！？；!?;][”’」』）)]*|.+$", text)
+    # re.M：以「……」结尾、没有句号的段（如「唉！明天……」）在换行处也要算一句，否则会被丢掉
+    sents = re.findall(r"[^。！？；!?;]*[。！？；!?;][”’」』）)]*|.+$", text, re.M)
     sents = [s for s in sents if s.strip()]
     out, cur = [], ""
     for s in sents:
@@ -227,7 +237,7 @@ def split_sentences(text: str, max_chars: int = MAX_GEN_CHARS):
     return out
 
 
-def day_clips(book: dict, book_dir: Path, day: int):
+def day_clips(book: dict, book_dir: Path, day: int, legacy_gen: bool = False):
     """把一天拆成「模块 → 片段」：非原文（导语/骨架/自测/想一下/原文的读前一句）走 TTS，原书自然段走文生音频精录。"""
     d = book["days"][str(day)]
     root = (book_dir / book.get("source_root", ".")).resolve()
@@ -243,12 +253,26 @@ def day_clips(book: dict, book_dir: Path, day: int):
         return {"engine": "tts", "text": join_blocks(*parts)}
 
     def gen(paras):
-        return [{"engine": "gen", "text": s} for p in paras for s in split_sentences(p)]
+        """短自然段（多为对话行，< MIN_GEN_CHARS）与相邻段合并成一个片段，凑到 MAX_GEN_CHARS 为止；整段只在一句话结束后切分。
+        分隔符行（* * *）和脚注段（[1]…）只用于页面阅读，不朗读。"""
+        if legacy_gen:   # 早期版本：一段一个片段，不合并短段；用于复用已生成的旧片段文件
+            return [{"engine": "gen", "text": s} for p in paras for s in split_sentences(p)]
+        out, cur = [], ""
+        paras = [p for p in paras if not re.match(r"^\[\d+\]\s*", p) and not re.match(r"^[\s*＊·]+$", p)]
+        for p in paras:
+            if cur and (len(cur) + len(p) > MAX_GEN_CHARS
+                        or (len(cur) >= MIN_GEN_CHARS and len(p) >= MIN_GEN_CHARS)):
+                out.append(cur)
+                cur = ""
+            cur += ("\n" if cur else "") + p
+        if cur:
+            out.append(cur)
+        return [{"engine": "gen", "text": s} for o in out for s in split_sentences(o)]
 
     add("lead", "lead", "今日一句话", [tts(f"第 {day} 天，{plain(d['title'])}", d.get("lead", ""))])
     r = d.get("recall")
     if r:
-        add("recall", "recall", "昨日一问", [tts("昨日一问：" + plain(r["q"]), "答案：" + plain(r["a"]))])
+        add("recall", "recall", "昨日一问", [tts("昨日一问：" + plain(r["q"]), "我的回答：" + plain(r["a"]))])
     sk = d.get("skeleton")
     if sk:
         add("skel", "skel", "骨架 · " + plain(sk["title"]),
@@ -266,6 +290,11 @@ def day_clips(book: dict, book_dir: Path, day: int):
     if d.get("quiz"):
         add("quiz", "quiz", "自测", [tts(" ".join(f"{i}、{plain(q['q'])} 答案：{plain(q['a'])}"
                                                for i, q in enumerate(d["quiz"], 1)))])
+    ins = d.get("insight")
+    if ins:
+        add("insight", "insight", "总结与解读 · " + plain(ins.get("title", "")),
+            [tts("总结与解读：" + plain(ins.get("title", "")), " ".join(plain(p) for p in ins.get("paras", [])),
+                 ("一句带走：" + plain(ins["take"])) if ins.get("take") else "")])
     if d.get("think"):
         add("think", "think", "想一下", [tts(d["think"], d.get("think_note", ""))])
     return mods
@@ -275,7 +304,7 @@ def cmd_plan(a):
     """输出片段清单 plan.json；TTS 与文生音频都按它生成，最后 assemble 按它拼接。"""
     bp = Path(a.book).resolve()
     book = json.loads(bp.read_text(encoding="utf-8"))
-    mods = day_clips(book, bp.parent, a.day)
+    mods = day_clips(book, bp.parent, a.day, getattr(a, "legacy_gen", False))
     # 音色配置：book.json 顶层的 voice 字段记录这本书选定的音色（新书试听选定后写入，全书复用）
     #   "voice": {"tts": {"voice": "zh-CN-XiaoxiaoNeural", "rate": "-8%", "pitch": "-4Hz", "name": "晓晓 ..."},
     #             "gen": {"name": "音色 B · 电台夜谈女声", "ref_url": "...", "ref_file": "assets/voice/refB.mp3"}}
@@ -363,7 +392,7 @@ def cmd_downgrade(a):
 
 
 def _silence(path: Path, secs: float):
-    """与模块同参数（24k 单声道 48k mp3）的静音文件，供 concat -c copy 插停顿。"""
+    """以与模块同参数（24k 单声道 48k mp3）生成的静音文件，供 concat -c copy 插停顿。"""
     if not path.exists():
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
                         "-t", f"{secs}", "-c:a", "libmp3lame", "-b:a", "48k", str(path)], check=True)
@@ -396,20 +425,34 @@ def cmd_assemble(a):
     tmp.mkdir(exist_ok=True)
     sil_c = _silence(tmp / f"sil_{plan['gap_clip']}.mp3", plan["gap_clip"])
     out, report = [], []
+    # 先把所有片段并行转码成统一参数（24k 单声道 48k + loudnorm），再顺序拼接
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = []
     for m in plan["modules"]:
-        parts = []
         for c in m["clips"]:
             src = next((clip_dir / f"{c['id']}{ext}" for ext in (".wav", ".mp3")
                         if (clip_dir / f"{c['id']}{ext}").exists()), None)
             if src is None:
                 raise SystemExit(f"缺片段：{c['id']}（{c['engine']}）")
+            jobs.append((c, src))
+
+    def _norm(job):
+        c, src = job
+        norm = tmp / f"{c['id']}.mp3"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", "24000",
+                        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-b:a", "48k", str(norm)], check=True)
+        return c["id"], src.suffix
+
+    with ThreadPoolExecutor(max_workers=min(8, (os.cpu_count() or 2))) as ex:
+        normed = dict(ex.map(_norm, jobs))
+    for m in plan["modules"]:
+        parts = []
+        for c in m["clips"]:
             norm = tmp / f"{c['id']}.mp3"
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", "24000",
-                            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-b:a", "48k", str(norm)], check=True)
             if parts:
                 parts.append(sil_c)
             parts.append(norm)
-            report.append((c["id"], c["engine"], src.suffix, round(_dur(norm), 1)))
+            report.append((c["id"], c["engine"], normed[c["id"]], round(_dur(norm), 1)))
         mp3 = out_dir / f"{m['id']}.mp3"
         _concat(parts, mp3)
         out.append({"id": m["id"], "kind": m["kind"], "title": m["title"], "dur": round(_dur(mp3), 2),
@@ -419,8 +462,8 @@ def cmd_assemble(a):
     prev_urls = {m["id"]: m.get("url") for m in prev.get("modules", [])}
     for m in out:
         m["url"] = prev_urls.get(m["id"], "") if a.keep_urls else ""
-    book["days"][str(day)]["audio"] = {"voice": plan.get("voice", ""), "gap": plan["gap_module"],
-                                      "gap_clip": plan["gap_clip"], "modules": out}
+    book["days"][str(day)]["audio"] = {"voice": plan.get("voice", ""), "gap": plan.get("gap_module"),
+                                      "gap_clip": plan.get("gap_clip"), "modules": out}
     bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
     for r in report:
         print(f"  {r[0]:10s} {r[1]:3s} {r[2]:5s} {r[3]:6.1f}s")
@@ -470,6 +513,68 @@ def cmd_urls(a):
     print("已写入 URL：", n, "缺失模块：", missing or "无", "整日 url：", "有" if audio.get("url") else "无")
 
 
+def cmd_fetch(a):
+    """按 {片段id: url} 的 JSON 并行下载文生片段到 --clip-dir/<id>.wav（已存在且非空的跳过）。"""
+    urls = json.loads(Path(a.urls).read_text(encoding="utf-8"))
+    clip_dir = Path(a.clip_dir).resolve()
+    clip_dir.mkdir(parents=True, exist_ok=True)
+    todo = {k: v for k, v in urls.items() if not (clip_dir / f"{k}.wav").exists() or (clip_dir / f"{k}.wav").stat().st_size < 1024}
+
+    def one(kv):
+        k, u = kv
+        out = clip_dir / f"{k}.wav"
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(u, timeout=120) as r:
+                    data = r.read()
+                if len(data) > 1024:
+                    out.write_bytes(data); return k, True, ""
+                err = f"too small ({len(data)}B)"
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+        return k, False, err
+
+    fails = []
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(todo)))) as ex:
+        for k, ok, err in ex.map(one, todo.items()):
+            if not ok:
+                fails.append((k, err))
+    print(f"fetch {len(todo)-len(fails)}/{len(todo)} → {clip_dir}" + (f"；失败：{fails}" if fails else ""))
+
+
+def cmd_upload(a):
+    """并行上传某天各模块 mp3 与 all.mp3（lark-cli drive +html-image-upload），把 URL 写回 book.json。"""
+    import time
+    bp = Path(a.book).resolve()
+    book = json.loads(bp.read_text(encoding="utf-8"))
+    day = a.day
+    audio = book["days"][str(day)]["audio"]
+    base = bp.parent / "assets" / "audio" / f"day{day:02d}"
+    ids = [m["id"] for m in audio["modules"]] + ["all"]
+
+    def up(i):
+        for attempt in range(3):
+            r = subprocess.run(["lark-cli", "drive", "+html-image-upload", "--file", str(base / f"{i}.mp3"),
+                                "--format", "json"], capture_output=True, text=True)
+            try:
+                return i, json.loads(r.stdout)["data"]["url"], ""
+            except Exception:  # noqa: BLE001
+                err = (r.stdout or r.stderr)[:120]; time.sleep(2)
+        return i, "", err
+
+    urls, fails = {}, []
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for i, u, err in ex.map(up, ids):
+            (urls.__setitem__(i, u) if u else fails.append((i, err)))
+    for m in audio["modules"]:
+        if urls.get(m["id"]):
+            m["url"] = urls[m["id"]]
+    if urls.get("all"):
+        audio["url"] = urls["all"]
+    bp.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"upload {len(urls)}/{len(ids)}；失败：{fails or '无'}；整日 url：{'有' if audio.get('url') else '无'}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -487,6 +592,7 @@ def main():
     pl.add_argument("--tts-voice", default="", help="非原文 TTS 音色（默认取 book.json voice.tts，缺省 zh-CN-XiaoxiaoNeural）")
     pl.add_argument("--tts-rate", default="", help="语速，如 --tts-rate=-8%%（默认取 book.json voice.tts）")
     pl.add_argument("--tts-pitch", default="", help="音高，如 --tts-pitch=-4Hz（默认取 book.json voice.tts）")
+    pl.add_argument("--legacy-gen", action="store_true", help="旧拆法（一段一 cl/gen，不合并短段）：复用早先生成的片段文件时用")
     pl.set_defaults(fn=cmd_plan)
     ts = sub.add_parser("tts", help="用 edge-tts 生成 TTS 片段")
     ts.add_argument("plan"); ts.add_argument("--out-dir", required=True); ts.add_argument("--ids", nargs="*")
@@ -499,6 +605,10 @@ def main():
     asm.add_argument("plan"); asm.add_argument("--book", required=True); asm.add_argument("--clip-dir", required=True)
     asm.add_argument("--out-dir"); asm.add_argument("--keep-urls", action="store_true")
     asm.set_defaults(fn=cmd_assemble)
+    f = sub.add_parser("fetch", help="按 urls.json 并行下载文生片段 wav")
+    f.add_argument("urls"); f.add_argument("--clip-dir", required=True); f.set_defaults(fn=cmd_fetch)
+    up = sub.add_parser("upload", help="并行上传某天模块 mp3 并写回 URL")
+    up.add_argument("--book", required=True); up.add_argument("day", type=int); up.set_defaults(fn=cmd_upload)
     n = sub.add_parser("norm"); n.add_argument("text"); n.set_defaults(fn=cmd_norm)
     a = ap.parse_args()
     a.fn(a)
