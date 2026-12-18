@@ -46,10 +46,12 @@ description: >-
 1. **今日一句话**（30 秒）：一句加粗的判断，说清今天为什么值得读。
 2. **骨架**（3 分钟）：3–4 个要点，来自该单元的语义层；超一屏的清单进折叠表。
 3. **原文**（6 分钟）：1–5 段原书文字，**只按段落区间引用、逐字不改**；每段前一句「读前一句」，只给读前需要的一个事实或一个反差。
-4. **想多读 / 想一下**（可跳过）：折叠延伸原文 + 一道没有标准答案的题。
-5. 第 2 天起加**昨日一问**：回指前一天的具体内容（不是泛泛的「昨天读了什么」），答案折叠。
+4. **想多读**（可跳过）：折叠延伸原文。
+5. **总结与解读**（`days[N].insight`，在「想一下」之前）：助手对当天阅读内容的总结和解读，帮读者把几篇原文串起来、收个尾。字段 `{"title": "…", "paras": ["…", "…", "…"], "take": "一句带走"}`：2–4 段，每段 ≤210 字，每句 ≤40 字，`take` ≤110 字，写清「这一天几篇放在一起说明什么 + 依据哪几处事实 + 一句可带走的结论」；只用当日原文和骨架里有的事实，不引入新数字，不照抄原文。页面和听书（TTS 模块 `insight`）都会自动带上。
+6. **想一下**：一道没有标准答案的题。
+7. 第 2 天起加**昨日一问**：问题原样用前一天的「想一下」（不要另出一道知识题）；答案写助手自己的理解与回答，先亮立场，再用当天原文里的具体人事作依据，可以支持也可以反驳，折叠在「看我怎么答」里。
 
-**写之前先读 `plain-chinese-briefing`（中文压缩表达技能），标题、副标题、导语、骨架、读前一句、回顾题都按它的六条原则和篇幅预算写。** 要点：先事实后判断；不用隐喻下结论（「两套时钟」「重演一场雨」这类读者要二次翻译的说法一律不写）；并列项必须同类且每一项在当日原文里有对应；不用行话和自造概括词；不用读者不知道的作者名。预算：标题 ≤ 24 字、副标题 ≤ 70 字、导语 ≤ 120 字且 ≤ 3 个数字、骨架每条 ≤ 70 字、读前一句 ≤ 60 字、回顾题答案 ≤ 80 字。写完跑 `python3 <SKILL_DIR>/../plain-chinese-briefing/scripts/lint_brief.py <项目>/book.json`（可加 `--max-sentence-on`），再跑下面的 `check_handbook.py`。
+**写之前先读 `plain-chinese-briefing`（中文压缩表达技能），标题、副标题、导语、骨架、读前一句、回顾题、总结与解读都按它的六条原则和篇幅预算写。每次写「总结与解读」前必须重新读一遍 `plain-chinese-briefing/SKILL.md`，不要凭记忆写。** 要点：先事实后判断；不用隐喻下结论（「两套时钟」「重演一场雨」这类读者要二次翻译的说法一律不写）；并列项必须同类且每一项在当日原文里有对应；不用行话和自造概括词；不用读者不知道的作者名。预算：标题 ≤ 24 字、副标题 ≤ 70 字、导语 ≤ 120 字且 ≤ 3 个数字、骨架每条 ≤ 70 字、读前一句 ≤ 60 字、昨日一问的回答 ≤ 180 字。写完跑 `python3 <SKILL_DIR>/../plain-chinese-briefing/scripts/lint_brief.py <项目>/book.json`（可加 `--max-sentence-on`），再跑下面的 `check_handbook.py`。
 
 **五条硬约束（评审红线来源，来自三轮迭代的教训）：**
 
@@ -142,8 +144,9 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 2. **拆片段**：`python3 make_audio.py plan book.json N -o plan.json` → 每天 7 个模块，每个模块再拆成「片段」：导语、骨架、原文的读前一句、自测、想一下都是 `tts` 片段；**原书自然段一段一个 `gen` 片段**（一段完整的话给模型，朗读才连贯）；单段超过 420 字时只在一句完整的话结束后切分。数字已中文归一化（34.9%→百分之三十四点九、1936 年→一九三六年、4–5%→百分之四到五），原文文字本身不动。
 3. **生成**：
    - TTS：`python3 make_audio.py tts plan.json --out-dir DIR` → `DIR/<片段>.mp3`，几秒完成。
-   - 文生精录：把每个 `gen` 片段并行调 `audio_to_audio_plus`（prompt：「参考 @音频1 的音色、语气和语速……逐字朗读下面这段中文，纯人声」+ 片段原文），结果下载为 `DIR/<片段>.wav`。每片 1–3 分钟，一次一片不要合并。**同一片段连续两次因审核被拦 → 降级为 TTS**：`python3 make_audio.py downgrade plan.json --out-dir DIR <片段id>`，不改原文去迁就审核。
-4. **拼接 + 上传**：`python3 make_audio.py assemble plan.json --book book.json N --clip-dir DIR` 把每个片段统一成 24k 单声道 48kbps + `loudnorm=I=-16:TP=-1.5:LRA=11`，**片段之间插 0.45 秒停顿**拼成模块 mp3，**模块之间插 1.5 秒停顿**拼成 `assets/audio/dayNN/all.mp3`，量时长、写 `days[N].audio`（含 `gap`）。对 7 个模块 mp3 和 `all.mp3` 跑 `lark-cli drive +html-image-upload --file x.mp3 --format json` 取 `data.url`，存成 `{id: url, "all": 整日url}` 的 `urls.json` → `python3 make_audio.py urls book.json N urls.json`。
+   - 文生精录：把每个 `gen` 片段并行调 `audio_to_audio_plus`（prompt：「参考 @音频1 的音色、语气和语速……逐字朗读下面这段中文，纯人声」+ 片段原文）。**同一个 block 里一次发 8 个是稳定上限**（10 个以上易报「任务已过期」），15 个片段两轮发完。拿到工具返回的 URL 写成 `{片段id: url}` 的 JSON → `python3 make_audio.py fetch urls.json --clip-dir DIR` 并行下载成 `DIR/<片段>.wav`（8 线程，缺的会重试，重复跑自动跳过已有文件）。每片 1–3 分钟，一次一片不要合并。**同一片段连续两次因审核被拦 → 降级为 TTS**：`python3 make_audio.py downgrade plan.json --out-dir DIR <片段id>`，不改原文去迁就审核。
+   - 拆片段时为提速做的两件事（已在 `plan` 里自动做）：短于 60 字的自然段（多为对话行）与相邻段合并，减少调用次数且朗读更连贯；`* * *` 分隔符行、`[1]` 脚注段只用于页面显示，不送朗读，正文里的脚注序号 `[1]` 也会去掉再读。
+4. **拼接 + 上传**：`python3 make_audio.py assemble plan.json --book book.json N --clip-dir DIR`（`assemble` 不接受 day 参数，天号从 plan 读）把每个片段并行转码统一成 24k 单声道 48kbps + `loudnorm=I=-16:TP=-1.5:LRA=11`，**片段之间插 0.45 秒停顿**拼成模块 mp3，**模块之间插 1.5 秒停顿**拼成 `assets/audio/dayNN/all.mp3`，量时长、写 `days[N].audio`（含 `gap`）。然后一条命令上传并写回：`python3 make_audio.py upload --book book.json N`（4 线程并行跑 `lark-cli drive +html-image-upload`，把 7 个模块和整日 `all.mp3` 的 URL 写进 `days[N].audio`；失败会重试，约 3 秒）。
 5. **重建发布**：`build_handbook.py` 会自动把 `days[*].audio` 内嵌成 `window.AUDIO`（整日 url、各模块起始秒——已把模块间停顿算进去）并渲染入口、驾驶浮层，不用改模板。
 
 ### 音色选择：两种声音各管一段
@@ -158,8 +161,21 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 
 只想要一种声音、不想等生成时，可以全部走 TTS（`plan` 后把 `gen` 片段全部 `downgrade`）；想更快听完整本书时，优先保证原文精录、其余 TTS。
 
+### 一天要花多久（第 8 天实测，2026-12-17）
+
+全流程（写内容 → 两项自检 → 配图 → plan + TTS → 文生两轮 → 并行下载 → 并行转码拼接 → 并行上传 → 重建 → 部署确认）**6 分 35 秒**；其中 15 个文生片段两轮调用是主耗时（约 3 分 20 秒），写内容约 1 分钟，脚本部分合计约 25 秒。作为对比，第 4–6 天只「文生 + 逐个 curl 下载」就要约 14 分钟。
+
+提速来自四件事，按收益排序：
+1. **文生并发 8、一轮发完一批**：之前每次 5 个、逐个 `curl` 下载，片段多时要 4–5 轮。
+2. **`fetch` 并行下载**（8 线程）替代逐个 `curl`：14 个 wav 约 17 秒。
+3. **`assemble` 并行转码 + `upload` 并行上传**：拼接约 11 秒，上传约 3 秒。
+4. **短段合并 + 不读分隔符/脚注**：第 8 天 15 个文生片段（第 5 天是 21 个、第 6 天 23 个）。
+
+还能再压的只有两处：写导读文字（约占 1 分钟，靠照 `plain-chinese-briefing` 一次写对，不返工）和文生模型本身的 1–3 分钟延迟（不能缩短，只能早发、并发发）。
+
 ### 需知
 
+- `days[N].insight` 是「总结与解读」模块（`{title, paras[], take}`），页面渲染在「想一下」之前，音频里是一个 TTS 模块（id `insight`，排在 `think` 前）；`make_audio.py plan` 会自动生成它的片段，重做音频时重新 `plan → tts → assemble → upload` 即可。
 - `book.json` 顶层 `voice` 是全书音色配置（见上）；`days[N].audio` = `{voice, gap, gap_clip, file, dur, url, modules:[{id, kind, title, dur, file, url, start, engines}]}`，其中 `audio.voice` 只是展示名。顶层 `url` 是整日单文件（自动连播的关键），`modules[].url` 是各模块单文件；`gap` 是模块间停顿秒数（默认 1.5 秒，`make_audio.py` 的 `GAP_MODULE`），`gap_clip` 是段间停顿（默认 0.45 秒，`GAP_CLIP`）；`build_handbook.py` 算各模块起始秒时会把前面的停顿累加进去，改停顿长度后要重新 `assemble`；所有 `url` 必须是 `lark-cli drive +html-image-upload` 的稳定地址（页面只认外链 URL，不要写本地相对路径，也不要 base64）。
 - **不要用「一段播完再给 `<audio>` 换 `src` 并 `play()`」的方式连播**：`ended` 回调不是用户手势，移动端内置浏览器会拦下 `play()`，表现为每段读完就停。整日单文件 + 同一元素内 seek 才稳。
 - 断点书签 `<key>-listen`（含模块序号、段内秒数、整日绝对秒数）与待问清单 `<key>-lpend` 都在浏览器 `localStorage`：换设备或清缓存就没了，所以待问清单要在退出时复制走。
@@ -177,6 +193,8 @@ cd <项目> && lark-cli apps +deploy --file-path ./手册.html [--app-id app_xxx
 - [ ] 有写死的天数／篇数／列宽吗？（日程标题用 `len(sched)`、篇数用 `len(units)`、天号列 `flex:0 0 auto`）
 - [ ] 推送任务建了吗？第 N 天与日期对得上吗？
 - [ ] 导读文字按 `plain-chinese-briefing` 写了吗？没有隐喻做结论、并列项同类且都有落点？`lint_brief.py` 和 `check_handbook.py` 都 PASS 了吗？
+- [ ] 写「总结与解读」前重读 `plain-chinese-briefing` 了吗？`days[N].insight` 有 title / paras / take，句长 ≤40 字、不照抄原文、事实都能在当日原文找到落点吗？
+- [ ] 昨日一问的题目和前一天「想一下」逐字一致吗？答案是你自己的回答、有原文依据吗？
 - [ ] 模块之间原文不重叠吗？（同一自然段没被两个模块引用；导语/骨架/回顾/想一下没照抄原文，也没重复原文里马上要念到的统计数字或名单）
 - [ ] 要做听书模式吗？新书音色让用户听过样音了吗、选定结果写进 `book.json` 的 `voice` 了吗？`make_audio.py assemble` 拼了整日单文件并上传了吗（否则一段读完会停）？`days[N].audio` 的 url 都是 `lark-cli drive +html-image-upload` 的稳定地址且手机上能自动连播吗？
 ## 已知缺口（v2.3 待补，来自《中国的一日》第 6 轮评审的反例测试）
